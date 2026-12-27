@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>3D Arduino Simulator — Блок 2 MVP</title>
+  </head>
+  <body>
+    <div id="viewport"></div>
+
+    <div class="hud-panel hud-top-left">
+      <div class="brand">
+        Arduino 3D Sim<span class="brand-sub">MVP</span>
+      </div>
+      <div class="divider"></div>
+      <label class="toggle" title="Сделать корпус макетки полупрозрачным, чтобы видеть внутренние шины">
+        <input type="checkbox" id="xray-toggle" />
+        <span>Рентген макетки</span>
+      </label>
+    </div>
+
+    <div class="hud-panel hud-top-right">
+      <button type="button" class="hud-btn" data-preset="assembly">Сборка</button>
+      <button type="button" class="hud-btn" data-preset="isometric">Изометрия</button>
+      <button type="button" class="hud-btn" data-preset="reset">Сброс</button>
+    </div>
+
+    <div class="hud-top-center">
+      <div class="hud-panel hud-sim-bar">
+        <button type="button" class="hud-btn hud-btn-sim" id="btn-sim-toggle">
+          ⚡ Запустить симуляцию
+        </button>
+        <div class="divider"></div>
+        <button type="button" class="hud-btn hud-btn-pin" id="btn-d13-toggle" title="Переключить цифровой выход D13 (5V / 0V)">
+          D13: LOW
+        </button>
+        <button type="button" class="hud-btn hud-btn-repair is-hidden" id="btn-repair-top">
+          🔧 Восстановить
+        </button>
+      </div>
+
+      <div class="sim-alerts">
+        <div class="sim-alert sim-alert-short is-hidden" id="alert-short">
+          <span class="sim-alert-title">⛔ SHORT CIRCUIT — Защита питания</span>
+          <span class="sim-alert-body" id="alert-short-text"></span>
+        </div>
+
+        <div class="sim-alert sim-alert-overheat is-hidden" id="alert-overheat">
+          <span class="sim-alert-title">⚠️ Перегрев! Слишком большой ток</span>
+          <span class="sim-alert-body" id="alert-overheat-text"></span>
+        </div>
+
+        <div class="burn-card is-hidden" id="burn-card">
+          <button type="button" class="burn-card-close" id="btn-burn-close" aria-label="Закрыть">×</button>
+          <div class="burn-card-title">ОЙ, У ТЕБЯ СГОРЕЛ СВЕТОДИОД! 💀</div>
+          <div class="burn-card-body" id="burn-card-text"></div>
+          <button type="button" class="hud-btn hud-btn-repair" id="btn-repair-card">
+            🔧 Восстановить сгоревшие детали
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="hud-bottom-stack">
+      <div class="hud-panel selection-bar" id="selection-bar">
+        <span class="selection-title" id="selection-title"></span>
+        <div class="wire-colors" id="wire-colors"></div>
+        <button type="button" class="hud-btn hud-btn-danger" id="btn-delete" title="Удалить (Delete)">
+          Удалить
+        </button>
+      </div>
+
+      <div class="hud-hint" id="hud-hint"></div>
+
+      <div class="hud-panel hud-dock">
+        <button type="button" class="hud-btn dock-btn" id="btn-led">
+          <span>Светодиод (LED)</span>
+        </button>
+        <button type="button" class="hud-btn dock-btn" id="btn-resistor">
+          <span>Резистор (220 Ω)</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="pin-tooltip" id="pin-tooltip">
+      <span class="pin-tooltip-name" id="pin-tooltip-name"></span>
+      <span class="pin-tooltip-sub" id="pin-tooltip-sub"></span>
+    </div>
+
+    <div class="loading-overlay" id="loading-overlay">
+      Загрузка 3D-сцены…
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
