@@ -47,6 +47,21 @@
         <button type="button" class="hud-btn hud-btn-sound" id="btn-sound-toggle" title="Включить или выключить звук пищалки">
           🔊 Звук
         </button>
+        <div class="divider"></div>
+        <button type="button" class="hud-btn hud-btn-icon" id="btn-undo" title="Отменить (Ctrl+Z)" disabled>
+          ↩
+        </button>
+        <button type="button" class="hud-btn hud-btn-icon" id="btn-redo" title="Повторить (Ctrl+Y)" disabled>
+          ↪
+        </button>
+        <div class="divider"></div>
+        <button type="button" class="hud-btn hud-btn-project" id="btn-project-save" title="Сохранить проект в JSON">
+          💾 Сохранить
+        </button>
+        <button type="button" class="hud-btn hud-btn-project" id="btn-project-load" title="Открыть сохранённый проект JSON">
+          📂 Открыть
+        </button>
+        <input type="file" id="project-file-input" accept=".json,application/json" class="is-hidden" />
         <button type="button" class="hud-btn hud-btn-clear is-hidden" id="btn-clear-board" title="Убрать все детали и провода со стола">
           🧹 Очистить стол
         </button>
@@ -129,6 +144,17 @@
         ></textarea>
       </div>
       <div class="code-error is-hidden" id="code-error"></div>
+      <div class="serial-panel" id="serial-panel">
+        <div class="serial-header">
+          <button type="button" class="serial-toggle-btn" id="btn-serial-toggle" aria-expanded="false">
+            📟 Монитор порта ▸
+          </button>
+          <button type="button" class="hud-btn serial-clear-btn" id="btn-serial-clear">
+            Очистить
+          </button>
+        </div>
+        <pre class="serial-output is-hidden" id="serial-output"></pre>
+      </div>
     </aside>
 
     <aside class="hud-panel mission-card" id="mission-card">

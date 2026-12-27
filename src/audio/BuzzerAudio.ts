@@ -11,6 +11,7 @@ export class BuzzerAudio {
   private gain: GainNode | null = null;
   private muted = false;
   private playing = false;
+  private currentFreq = 880;
 
   isMuted(): boolean {
     return this.muted;
@@ -24,21 +25,27 @@ export class BuzzerAudio {
   }
 
   updateFromState(state: SimulationState): void {
-    const shouldPlay =
-      !this.muted &&
-      state.running &&
-      !state.shortCircuit &&
-      Object.values(state.buzzers).some((b) => b.active);
+    const activeBuzzer =
+      !this.muted && state.running && !state.shortCircuit
+        ? Object.values(state.buzzers).find((b) => b.active)
+        : undefined;
 
-    if (shouldPlay) {
-      this.startTone();
+    if (activeBuzzer) {
+      this.startOrUpdateTone(activeBuzzer.frequencyHz ?? 880);
     } else {
       this.stopTone();
     }
   }
 
-  private startTone(): void {
-    if (this.playing) return;
+  private startOrUpdateTone(freq: number): void {
+    const safeFreq = Math.min(Math.max(Number.isFinite(freq) ? freq : 880, 31), 10000);
+    if (this.playing) {
+      if (this.osc && this.ctx && Math.abs(safeFreq - this.currentFreq) > 0.5) {
+        this.currentFreq = safeFreq;
+        this.osc.frequency.setValueAtTime(safeFreq, this.ctx.currentTime);
+      }
+      return;
+    }
     if (typeof window === 'undefined') return;
     const AudioCtx =
       window.AudioContext ||
@@ -55,7 +62,7 @@ export class BuzzerAudio {
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(880, this.ctx.currentTime);
+    osc.frequency.setValueAtTime(safeFreq, this.ctx.currentTime);
     gain.gain.setValueAtTime(0.0001, this.ctx.currentTime);
     gain.gain.exponentialRampToValueAtTime(0.06, this.ctx.currentTime + 0.03);
 
@@ -65,6 +72,7 @@ export class BuzzerAudio {
 
     this.osc = osc;
     this.gain = gain;
+    this.currentFreq = safeFreq;
     this.playing = true;
   }
 

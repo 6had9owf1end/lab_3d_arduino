@@ -76,6 +76,55 @@ void loop() {
 `,
   },
   {
+    id: 'nightlight',
+    label: 'Ночник (LDR + Serial)',
+    code: `const int LDR_PIN = A0;
+const int LED_PIN = 13;
+
+void setup() {
+  pinMode(LED_PIN, OUTPUT);
+  Serial.begin(9600);
+}
+
+void loop() {
+  int light = analogRead(LDR_PIN);
+  Serial.print("Свет (A0): ");
+  Serial.println(light);
+
+  if (light < 400) {
+    digitalWrite(LED_PIN, HIGH);
+  } else {
+    digitalWrite(LED_PIN, LOW);
+  }
+  delay(500);
+}
+`,
+  },
+  {
+    id: 'dimmer',
+    label: 'Диммер (Потенциометр + PWM)',
+    code: `const int POT_PIN = A0;
+const int LED_PIN = 9;
+
+void setup() {
+  pinMode(LED_PIN, OUTPUT);
+  Serial.begin(9600);
+}
+
+void loop() {
+  int raw = analogRead(POT_PIN);
+  int brightness = map(raw, 0, 1023, 0, 255);
+  analogWrite(LED_PIN, brightness);
+
+  Serial.print("A0=");
+  Serial.print(raw);
+  Serial.print(" -> PWM=");
+  Serial.println(brightness);
+  delay(250);
+}
+`,
+  },
+  {
     id: 'empty',
     label: 'Пустой скетч',
     code: `void setup() {
@@ -126,7 +175,7 @@ export class ArduinoError extends Error {
 
 // ---------- Lexer ----------
 
-type TokenKind = 'number' | 'ident' | 'op' | 'punct' | 'eof';
+type TokenKind = 'number' | 'string' | 'ident' | 'op' | 'punct' | 'eof';
 
 interface Token {
   kind: TokenKind;
@@ -150,7 +199,7 @@ const TWO_CHAR_OPS = new Set([
 ]);
 
 const SINGLE_CHAR_OPS = new Set(['+', '-', '*', '/', '%', '!', '<', '>', '=']);
-const PUNCT_CHARS = new Set(['(', ')', '{', '}', ',', ';']);
+const PUNCT_CHARS = new Set(['(', ')', '{', '}', ',', ';', '.']);
 
 function tokenize(source: string): { tokens: Token[]; defines: Array<{ name: string; value: number; line: number }> } {
   const tokens: Token[] = [];
@@ -237,6 +286,41 @@ function tokenize(source: string): { tokens: Token[]; defines: Array<{ name: str
       continue;
     }
 
+    // Double-quoted string literal
+    if (ch === '"') {
+      const startLine = line;
+      i++;
+      let str = '';
+      let closed = false;
+      while (i < len) {
+        const c = source[i++];
+        if (c === '\n') {
+          line++;
+          throw new ArduinoError('незакрытая строковая константа', startLine);
+        }
+        if (c === '\\') {
+          if (i >= len) break;
+          const esc = source[i++];
+          if (esc === 'n') str += '\n';
+          else if (esc === 't') str += '\t';
+          else if (esc === '"') str += '"';
+          else if (esc === '\\') str += '\\';
+          else str += esc;
+          continue;
+        }
+        if (c === '"') {
+          closed = true;
+          break;
+        }
+        str += c;
+      }
+      if (!closed) {
+        throw new ArduinoError('незакрытая строковая константа', startLine);
+      }
+      tokens.push({ kind: 'string', value: str, line: startLine });
+      continue;
+    }
+
     // Identifiers / keywords
     if (/[A-Za-z_]/.test(ch)) {
       const start = i;
@@ -278,10 +362,12 @@ function tokenize(source: string): { tokens: Token[]; defines: Array<{ name: str
 
 type Expr =
   | { kind: 'num'; value: number; line: number }
+  | { kind: 'str'; value: string; line: number }
   | { kind: 'ident'; name: string; line: number }
   | { kind: 'unary'; op: string; expr: Expr; line: number }
   | { kind: 'binary'; op: string; left: Expr; right: Expr; line: number }
-  | { kind: 'call'; name: string; args: Expr[]; line: number };
+  | { kind: 'call'; name: string; args: Expr[]; line: number }
+  | { kind: 'memberCall'; object: string; method: string; args: Expr[]; line: number };
 
 type Stmt =
   | { kind: 'varDecl'; name: string; isConst: boolean; init?: Expr; line: number }
@@ -677,7 +763,24 @@ class Parser {
     if (this.match('number')) {
       return { kind: 'num', value: Number(t.value), line: t.line };
     }
+    if (this.match('string')) {
+      return { kind: 'str', value: t.value, line: t.line };
+    }
     if (this.match('ident')) {
+      if (this.match('punct', '.')) {
+        const methodTok = this.expect('ident', undefined, 'ожидалось имя метода после «.»');
+        this.expect('punct', '(', 'ожидалась «(» после имени метода');
+        const args: Expr[] = [];
+        if (!this.match('punct', ')')) {
+          while (true) {
+            args.push(this.parseExpr());
+            if (this.match('punct', ',')) continue;
+            this.expect('punct', ')', 'ожидалась «)» после аргументов метода');
+            break;
+          }
+        }
+        return { kind: 'memberCall', object: t.value, method: methodTok.value, args, line: t.line };
+      }
       if (this.match('punct', '(')) {
         const args: Expr[] = [];
         if (!this.match('punct', ')')) {
@@ -730,7 +833,11 @@ const BUILTIN_CONSTANTS: Record<string, number> = {
 for (let i = 0; i <= 13; i++) {
   BUILTIN_CONSTANTS[`D${i}`] = i;
 }
+for (let i = 0; i <= 5; i++) {
+  BUILTIN_CONSTANTS[`A${i}`] = 14 + i;
+}
 
+const PWM_PINS = new Set([3, 5, 6, 9, 10, 11]);
 const MAX_STEPS_WITHOUT_DELAY = 10_000;
 
 export class ArduinoRunner {
@@ -743,7 +850,11 @@ export class ArduinoRunner {
   private runToken = 0;
   private activeTimer: ReturnType<typeof setTimeout> | null = null;
   private activeDelayResolve: (() => void) | null = null;
-  private readonly pinStates = new Array<number>(14).fill(0);
+  private readonly toneTimers = new Map<number, ReturnType<typeof setTimeout>>();
+  private readonly pinStates = new Array<number>(20).fill(0);
+  private latestPinVoltages: Record<string, number> = {};
+  private hasSimVoltages = false;
+  private readonly simUnsub: () => void;
   private readonly statusListeners = new Set<(status: ArduinoRunnerStatus) => void>();
 
   constructor(
@@ -753,6 +864,16 @@ export class ArduinoRunner {
     this.timeScale = options?.timeScale ?? 1.0;
     this.minLoopYieldMs = options?.minLoopYieldMs ?? 25;
     this.resetPinsOnStop = options?.resetPinsOnStop ?? true;
+    this.simUnsub = eventBus.onSimulationStateChanged((st) => {
+      this.latestPinVoltages = st.pinVoltages;
+      this.hasSimVoltages = true;
+    });
+  }
+
+  dispose(): void {
+    this.stop(false);
+    this.simUnsub();
+    this.statusListeners.clear();
   }
 
   isRunning(): boolean {
@@ -817,6 +938,10 @@ export class ArduinoRunner {
       this.activeDelayResolve = null;
       resolve();
     }
+    for (const timer of this.toneTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.toneTimers.clear();
     this.running = false;
     if (wasRunning && resetPins) {
       this.pinStates.fill(0);
@@ -861,6 +986,28 @@ export class ArduinoRunner {
       return pin;
     };
 
+    const assertAnalogPinId = (raw: number, line: number): string => {
+      const p = Math.trunc(raw);
+      if (Number.isInteger(raw) && p >= 14 && p <= 19) return `pin_A${p - 14}`;
+      if (Number.isInteger(raw) && p >= 0 && p <= 5) return `pin_A${p}`;
+      throw new ArduinoError(`неверный аналоговый пин ${raw} (доступны A0..A5)`, line);
+    };
+
+    const asNum = (v: number | string, line: number): number => {
+      if (typeof v !== 'number') {
+        throw new ArduinoError('ожидалось числовое значение, получена строка', line);
+      }
+      return v;
+    };
+
+    const clearToneTimer = (pin: number) => {
+      const t = this.toneTimers.get(pin);
+      if (t !== undefined) {
+        clearTimeout(t);
+        this.toneTimers.delete(pin);
+      }
+    };
+
     const lookupVar = (scope: Scope, name: string, line: number) => {
       let curr: Scope | null = scope;
       while (curr) {
@@ -871,11 +1018,41 @@ export class ArduinoRunner {
       throw new ArduinoError(`неизвестная переменная или константа «${name}»`, line);
     };
 
+    const evalValue = async (expr: Expr, scope: Scope): Promise<number | string> => {
+      if (token !== this.runToken) return 0;
+      if (expr.kind === 'str') return expr.value;
+      if (expr.kind === 'memberCall') {
+        const vals: Array<number | string> = [];
+        for (const arg of expr.args) {
+          vals.push(await evalValue(arg, scope));
+          if (token !== this.runToken) return 0;
+        }
+        if (expr.object === 'Serial') {
+          if (expr.method === 'begin') {
+            return 0;
+          }
+          if (expr.method === 'print' || expr.method === 'println') {
+            const text = vals.length > 0 ? String(vals[0]) : '';
+            this.eventBus.emitSerialOutput({
+              text,
+              newline: expr.method === 'println',
+            });
+            return 0;
+          }
+        }
+        throw new ArduinoError(`неизвестный вызов «${expr.object}.${expr.method}()»`, expr.line);
+      }
+      return evalExpr(expr, scope);
+    };
+
     const evalExpr = async (expr: Expr, scope: Scope): Promise<number> => {
       if (token !== this.runToken) return 0;
       switch (expr.kind) {
         case 'num':
           return expr.value;
+        case 'str':
+        case 'memberCall':
+          return asNum(await evalValue(expr, scope), expr.line);
         case 'ident':
           return lookupVar(scope, expr.name, expr.line).value;
         case 'unary': {
@@ -928,7 +1105,8 @@ export class ArduinoRunner {
               throw new ArduinoError('pinMode ожидает 2 аргумента (pin, mode)', expr.line);
             }
             const pin = assertPin(args[0], expr.line);
-            const mode: DigitalPinMode = args[1] === 1 ? 'OUTPUT' : 'INPUT';
+            const mode: DigitalPinMode =
+              args[1] === 1 ? 'OUTPUT' : args[1] === 2 ? 'INPUT_PULLUP' : 'INPUT';
             this.eventBus.emitDigitalPinMode({ pin, pinId: `pin_D${pin}`, mode });
             return 0;
           }
@@ -946,8 +1124,99 @@ export class ArduinoRunner {
             if (args.length !== 1) {
               throw new ArduinoError('digitalRead ожидает 1 аргумент (pin)', expr.line);
             }
+            const raw = Math.trunc(args[0]);
+            if (Number.isInteger(args[0]) && raw >= 14 && raw <= 19) {
+              const pinId = `pin_A${raw - 14}`;
+              if (this.hasSimVoltages && pinId in this.latestPinVoltages) {
+                return this.latestPinVoltages[pinId] >= 2.5 ? 1 : 0;
+              }
+              return this.pinStates[raw] ?? 0;
+            }
             const pin = assertPin(args[0], expr.line);
+            const pinId = `pin_D${pin}`;
+            if (this.hasSimVoltages && pinId in this.latestPinVoltages) {
+              return this.latestPinVoltages[pinId] >= 2.5 ? 1 : 0;
+            }
             return this.pinStates[pin] ?? 0;
+          }
+          if (expr.name === 'analogRead') {
+            if (args.length !== 1) {
+              throw new ArduinoError('analogRead ожидает 1 аргумент (A0..A5)', expr.line);
+            }
+            const pinId = assertAnalogPinId(args[0], expr.line);
+            const v = this.latestPinVoltages[pinId] ?? 0;
+            const clampedV = Math.min(Math.max(v, 0), 5.0);
+            return Math.round((clampedV / 5.0) * 1023);
+          }
+          if (expr.name === 'analogWrite') {
+            if (args.length !== 2) {
+              throw new ArduinoError('analogWrite ожидает 2 аргумента (pin, value 0..255)', expr.line);
+            }
+            const pin = assertPin(args[0], expr.line);
+            const value = Math.round(Math.min(Math.max(args[1], 0), 255));
+            const pinId = `pin_D${pin}`;
+            if (PWM_PINS.has(pin)) {
+              const voltage = (5.0 * value) / 255;
+              this.pinStates[pin] = value > 0 ? 1 : 0;
+              this.eventBus.emitAnalogWrite({ pin, pinId, value, voltage });
+            } else {
+              const high = value >= 128;
+              this.pinStates[pin] = high ? 1 : 0;
+              this.eventBus.emitDigitalPinMode({ pin, pinId, mode: 'OUTPUT' });
+              this.eventBus.emitDigitalWrite({ pin, pinId, high });
+            }
+            return 0;
+          }
+          if (expr.name === 'tone') {
+            if (args.length < 2 || args.length > 3) {
+              throw new ArduinoError('tone ожидает 2 или 3 аргумента (pin, freq[, duration])', expr.line);
+            }
+            const pin = assertPin(args[0], expr.line);
+            const freq = Math.min(Math.max(args[1], 31), 10000);
+            const pinId = `pin_D${pin}`;
+            clearToneTimer(pin);
+            this.pinStates[pin] = 1;
+            this.eventBus.emitDigitalPinMode({ pin, pinId, mode: 'OUTPUT' });
+            this.eventBus.emitDigitalWrite({ pin, pinId, high: true });
+            this.eventBus.emitToneChange({ pin, pinId, frequency: freq });
+            if (args.length === 3 && args[2] > 0) {
+              const durMs = args[2] * this.timeScale;
+              const timer = setTimeout(() => {
+                this.toneTimers.delete(pin);
+                if (token !== this.runToken) return;
+                this.pinStates[pin] = 0;
+                this.eventBus.emitToneChange({ pin, pinId, frequency: null });
+                this.eventBus.emitDigitalWrite({ pin, pinId, high: false });
+              }, durMs);
+              this.toneTimers.set(pin, timer);
+            }
+            return 0;
+          }
+          if (expr.name === 'noTone') {
+            if (args.length !== 1) {
+              throw new ArduinoError('noTone ожидает 1 аргумент (pin)', expr.line);
+            }
+            const pin = assertPin(args[0], expr.line);
+            const pinId = `pin_D${pin}`;
+            clearToneTimer(pin);
+            this.pinStates[pin] = 0;
+            this.eventBus.emitToneChange({ pin, pinId, frequency: null });
+            this.eventBus.emitDigitalWrite({ pin, pinId, high: false });
+            return 0;
+          }
+          if (expr.name === 'map') {
+            if (args.length !== 5) {
+              throw new ArduinoError('map ожидает 5 аргументов (val, inMin, inMax, outMin, outMax)', expr.line);
+            }
+            const [val, inMin, inMax, outMin, outMax] = args;
+            if (inMax === inMin) return outMin;
+            return Math.trunc(((val - inMin) * (outMax - outMin)) / (inMax - inMin) + outMin);
+          }
+          if (expr.name === 'constrain') {
+            if (args.length !== 3) {
+              throw new ArduinoError('constrain ожидает 3 аргумента (val, min, max)', expr.line);
+            }
+            return Math.min(Math.max(args[0], args[1]), args[2]);
           }
           if (expr.name === 'delay') {
             if (args.length !== 1) {
@@ -1035,7 +1304,7 @@ export class ArduinoRunner {
           return 'none';
         }
         case 'expr':
-          await evalExpr(stmt.expr, scope);
+          await evalValue(stmt.expr, scope);
           return 'none';
         case 'block': {
           const child: Scope = { vars: new Map(), parent: scope };

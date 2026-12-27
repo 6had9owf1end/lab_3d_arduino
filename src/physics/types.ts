@@ -2,7 +2,7 @@
 
 export type LedStatus = 'OFF' | 'NORMAL' | 'OVERHEAT' | 'BURNED';
 export type PhysicsLedColor = 'red' | 'yellow' | 'green';
-export type DigitalPinMode = 'INPUT' | 'OUTPUT';
+export type DigitalPinMode = 'INPUT' | 'OUTPUT' | 'INPUT_PULLUP';
 
 export interface PhysicsComponent {
   id: string;
@@ -67,6 +67,7 @@ export interface BuzzerSimState {
   voltageDrop: number;
   reversedPolarity: boolean;
   selfShorted: boolean;
+  frequencyHz?: number;
 }
 
 export interface PotentiometerSimState {
@@ -104,12 +105,15 @@ export interface MnaSolveInput {
   pinModes?: Record<string, DigitalPinMode>;
   digitalStates?: Record<string, boolean>;
   digitalPinStates?: Record<string, boolean>;
+  analogVoltages?: Record<string, number>;
+  toneFrequencies?: Record<string, number>;
 }
 
 export interface MnaSolveResult {
   shortCircuit: boolean;
   shortCircuitMessage?: string;
   nodeVoltages: Record<string, number>;
+  pinVoltages: Record<string, number>;
   leds: Record<string, LedSimState>;
   resistors: Record<string, ResistorSimState>;
   buttons: Record<string, ButtonSimState>;
@@ -130,6 +134,7 @@ export interface SimulationState {
   d13High: boolean;
   pinModes: Record<string, DigitalPinMode>;
   digitalStates: Record<string, boolean>;
+  pinVoltages: Record<string, number>;
   shortCircuit: boolean;
   shortCircuitMessage?: string;
   arduinoLedOn: boolean;

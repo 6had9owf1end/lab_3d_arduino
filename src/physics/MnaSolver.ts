@@ -281,6 +281,7 @@ function buildZeroResult(
     shortCircuit,
     shortCircuitMessage,
     nodeVoltages: {},
+    pinVoltages: {},
     leds,
     resistors,
     buttons,
@@ -426,17 +427,33 @@ export function solveCircuit(input: MnaSolveInput): MnaSolveResult {
     { label: '5V', pinId: 'pin_5V', net: graph.find('pin_5V'), voltage: 5.0 },
     { label: '3V3', pinId: 'pin_3V3', net: graph.find('pin_3V3'), voltage: 3.3 },
   ];
+  const pullupNets: string[] = [];
   if (input.pinModes) {
     for (let i = 0; i <= 13; i++) {
       const pinId = `pin_D${i}`;
-      if (input.pinModes[pinId] !== 'OUTPUT') continue;
-      const high = input.digitalStates?.[pinId] ?? (i === 13 ? input.d13High : false);
-      rawSources.push({
-        label: `D${i} (${high ? 'HIGH' : 'LOW'})`,
-        pinId,
-        net: graph.find(pinId),
-        voltage: high ? 5.0 : 0.0,
-      });
+      const mode = input.pinModes[pinId];
+      if (mode === 'OUTPUT') {
+        const pwmV = input.analogVoltages?.[pinId];
+        if (pwmV !== undefined) {
+          const clampedV = Math.min(Math.max(pwmV, 0), 5.0);
+          rawSources.push({
+            label: `D${i} (PWM ${clampedV.toFixed(1)}V)`,
+            pinId,
+            net: graph.find(pinId),
+            voltage: clampedV,
+          });
+        } else {
+          const high = input.digitalStates?.[pinId] ?? (i === 13 ? input.d13High : false);
+          rawSources.push({
+            label: `D${i} (${high ? 'HIGH' : 'LOW'})`,
+            pinId,
+            net: graph.find(pinId),
+            voltage: high ? 5.0 : 0.0,
+          });
+        }
+      } else if (mode === 'INPUT_PULLUP') {
+        pullupNets.push(graph.find(pinId));
+      }
     }
   } else {
     rawSources.push({
@@ -484,12 +501,15 @@ export function solveCircuit(input: MnaSolveInput): MnaSolveResult {
     if (net !== gndNet && !netToIndex.has(net)) netToIndex.set(net, netToIndex.size);
   };
   for (const src of activeSources) reg(src.net);
+  for (const net of pullupNets) reg(net);
   for (const r of resistorsInfo) { reg(r.netA); reg(r.netB); }
   for (const b of buttonsInfo) { reg(b.net1); reg(b.net2); }
   for (const bz of buzzersInfo) { reg(bz.posNet); reg(bz.negNet); }
   for (const p of potsInfo) { reg(p.leftNet); reg(p.wiperNet); reg(p.rightNet); }
   for (const l of ldrsInfo) { reg(l.net1); reg(l.net2); }
   for (const d of allDiodes) { reg(d.anodeNet); reg(d.cathodeNet); }
+  for (let i = 0; i <= 13; i++) reg(graph.find(`pin_D${i}`));
+  for (let i = 0; i <= 5; i++) reg(graph.find(`pin_A${i}`));
 
   const numNodes = netToIndex.size;
   const numSources = activeSources.length;
@@ -519,6 +539,16 @@ export function solveCircuit(input: MnaSolveInput): MnaSolveResult {
     const z: number[] = new Array<number>(dim).fill(0);
 
     for (let i = 0; i < numNodes; i++) A[i][i] += G_MIN;
+
+    // Internal ~50 kΩ pull-up resistors to +5.0 V for INPUT_PULLUP pins
+    const gPullup = 1 / 50_000;
+    for (const net of pullupNets) {
+      const idx = netToIndex.get(net);
+      if (idx !== undefined) {
+        A[idx][idx] += gPullup;
+        z[idx] += 5.0 * gPullup;
+      }
+    }
 
     for (const r of resistorsInfo) {
       if (!r.selfShorted) stampG(A, netToIndex.get(r.netA), netToIndex.get(r.netB), 1 / r.resistanceOhms);
@@ -612,6 +642,16 @@ export function solveCircuit(input: MnaSolveInput): MnaSolveResult {
   const nodeVoltages: Record<string, number> = { [gndNet]: 0 };
   for (const [net, idx] of netToIndex.entries()) nodeVoltages[net] = solution[idx];
 
+  const pinVoltages: Record<string, number> = {};
+  for (let i = 0; i <= 13; i++) {
+    const pid = `pin_D${i}`;
+    pinVoltages[pid] = voltageOf(solution, graph.find(pid));
+  }
+  for (let i = 0; i <= 5; i++) {
+    const pid = `pin_A${i}`;
+    pinVoltages[pid] = voltageOf(solution, graph.find(pid));
+  }
+
   const evalDiode = (d: DiodeEndpoint): LedSimState => {
     const vd = voltageOf(solution!, d.anodeNet) - voltageOf(solution!, d.cathodeNet);
     if (d.burned) {
@@ -695,18 +735,67 @@ export function solveCircuit(input: MnaSolveInput): MnaSolveResult {
     };
   }
 
+  // Build passive adjacency graph for resolving tone(pin, freq) through series resistors/buttons
+  const toneByNet = new Map<string, number>();
+  if (input.toneFrequencies) {
+    for (const [pinId, freq] of Object.entries(input.toneFrequencies)) {
+      if (freq > 0) toneByNet.set(graph.find(pinId), freq);
+    }
+  }
+  const passiveAdj = new Map<string, string[]>();
+  const addEdge = (a: string, b: string) => {
+    if (a === b) return;
+    let la = passiveAdj.get(a);
+    if (!la) { la = []; passiveAdj.set(a, la); }
+    la.push(b);
+    let lb = passiveAdj.get(b);
+    if (!lb) { lb = []; passiveAdj.set(b, lb); }
+    lb.push(a);
+  };
+  if (toneByNet.size > 0 && buzzersInfo.length > 0) {
+    for (const r of resistorsInfo) if (!r.selfShorted) addEdge(r.netA, r.netB);
+    for (const b of buttonsInfo) if (!b.selfShorted && b.pressed) addEdge(b.net1, b.net2);
+    for (const p of potsInfo) {
+      addEdge(p.leftNet, p.wiperNet);
+      addEdge(p.wiperNet, p.rightNet);
+    }
+    for (const l of ldrsInfo) if (!l.selfShorted) addEdge(l.net1, l.net2);
+  }
+  const rail5vNet = graph.find('pin_5V');
+  const rail3v3Net = graph.find('pin_3V3');
+  const findToneFrequency = (startNet: string, negNet: string): number | undefined => {
+    if (toneByNet.size === 0) return undefined;
+    const direct = toneByNet.get(startNet) ?? toneByNet.get(negNet);
+    if (direct !== undefined) return direct;
+    const visited = new Set<string>([startNet, gndNet, rail5vNet, rail3v3Net]);
+    const queue: string[] = [startNet];
+    while (queue.length > 0) {
+      const curr = queue.shift()!;
+      for (const next of passiveAdj.get(curr) ?? []) {
+        if (visited.has(next)) continue;
+        const f = toneByNet.get(next);
+        if (f !== undefined) return f;
+        visited.add(next);
+        queue.push(next);
+      }
+    }
+    return undefined;
+  };
+
   const buzzers: Record<string, BuzzerSimState> = {};
   for (const bz of buzzersInfo) {
     const vd = voltageOf(solution, bz.posNet) - voltageOf(solution, bz.negNet);
     const isOn = !bz.selfShorted && (buzzerOn.get(bz.comp.id) ?? false);
     const currentMa = isOn ? Math.max(0, (vd / BUZZER_R_ON) * 1000) : 0;
+    const active = isOn && currentMa > BUZZER_ACTIVE_THRESHOLD_MA;
     buzzers[bz.comp.id] = {
       id: bz.comp.id,
-      active: isOn && currentMa > BUZZER_ACTIVE_THRESHOLD_MA,
+      active,
       currentMa,
       voltageDrop: vd,
       reversedPolarity: !bz.selfShorted && !isOn && vd < -0.5,
       selfShorted: bz.selfShorted,
+      frequencyHz: active ? (findToneFrequency(bz.posNet, bz.negNet) ?? 880) : undefined,
     };
   }
 
@@ -739,6 +828,7 @@ export function solveCircuit(input: MnaSolveInput): MnaSolveResult {
   return {
     shortCircuit: false,
     nodeVoltages,
+    pinVoltages,
     leds,
     resistors,
     buttons,

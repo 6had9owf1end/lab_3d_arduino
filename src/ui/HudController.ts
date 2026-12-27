@@ -45,6 +45,10 @@ export interface HudActions {
   onNextMission: () => void;
   onOpenInFreeLab: () => void;
   onClearBoard: () => void;
+  onUndo: () => void;
+  onRedo: () => void;
+  onSaveProject: () => void;
+  onLoadProject: (fileText: string) => void;
   onResistorOhmsChange: (ohms: number) => void;
   onLedColorChange: (color: LedColorId) => void;
   onButtonHoldChange: (pressed: boolean) => void;
@@ -106,6 +110,17 @@ export class HudController {
   private readonly codeGutterEl: HTMLElement;
   private readonly codeEditorEl: HTMLTextAreaElement;
   private readonly codeErrorEl: HTMLElement;
+
+  private readonly btnUndo: HTMLButtonElement;
+  private readonly btnRedo: HTMLButtonElement;
+  private readonly btnProjectSave: HTMLButtonElement;
+  private readonly btnProjectLoad: HTMLButtonElement;
+  private readonly projectFileInputEl: HTMLInputElement;
+  private readonly btnSerialToggle: HTMLButtonElement;
+  private readonly btnSerialClear: HTMLButtonElement;
+  private readonly serialOutputEl: HTMLElement;
+  private serialOpen = false;
+  private serialLines: string[] = [''];
 
   private readonly alertShortEl: HTMLElement;
   private readonly alertShortTitleEl: HTMLElement;
@@ -201,6 +216,15 @@ export class HudController {
     this.codeEditorEl = document.getElementById('code-editor') as HTMLTextAreaElement;
     this.codeErrorEl = document.getElementById('code-error')!;
     const codeCloseBtn = document.getElementById('btn-code-close') as HTMLButtonElement;
+
+    this.btnUndo = document.getElementById('btn-undo') as HTMLButtonElement;
+    this.btnRedo = document.getElementById('btn-redo') as HTMLButtonElement;
+    this.btnProjectSave = document.getElementById('btn-project-save') as HTMLButtonElement;
+    this.btnProjectLoad = document.getElementById('btn-project-load') as HTMLButtonElement;
+    this.projectFileInputEl = document.getElementById('project-file-input') as HTMLInputElement;
+    this.btnSerialToggle = document.getElementById('btn-serial-toggle') as HTMLButtonElement;
+    this.btnSerialClear = document.getElementById('btn-serial-clear') as HTMLButtonElement;
+    this.serialOutputEl = document.getElementById('serial-output')!;
 
     this.alertShortEl = document.getElementById('alert-short')!;
     this.alertShortTitleEl = document.getElementById('alert-short-title')!;
@@ -417,6 +441,28 @@ export class HudController {
 
     this.codeRunBtn.addEventListener('click', () => actions.onCodeRun(this.codeEditorEl.value));
     this.codeStopBtn.addEventListener('click', () => actions.onCodeStop());
+
+    this.btnUndo.addEventListener('click', () => actions.onUndo());
+    this.btnRedo.addEventListener('click', () => actions.onRedo());
+    this.btnProjectSave.addEventListener('click', () => actions.onSaveProject());
+    this.btnProjectLoad.addEventListener('click', () => {
+      this.projectFileInputEl.value = '';
+      this.projectFileInputEl.click();
+    });
+    this.projectFileInputEl.addEventListener('change', () => {
+      const file = this.projectFileInputEl.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string') {
+          actions.onLoadProject(reader.result);
+        }
+      };
+      reader.readAsText(file);
+    });
+
+    this.btnSerialToggle.addEventListener('click', () => this.setSerialOpen(!this.serialOpen));
+    this.btnSerialClear.addEventListener('click', () => this.clearSerial());
 
     this.updateHint();
   }
@@ -801,6 +847,57 @@ export class HudController {
       out += i === count ? `${i}` : `${i}\n`;
     }
     this.codeGutterEl.textContent = out;
+  }
+
+  getCode(): string {
+    return this.codeEditorEl.value;
+  }
+
+  setCode(code: string): void {
+    this.codeEditorEl.value = code;
+    this.updateCodeGutter();
+    this.codeErrorEl.textContent = '';
+    this.codeErrorEl.classList.add('is-hidden');
+  }
+
+  setHistoryState(canUndo: boolean, canRedo: boolean): void {
+    this.btnUndo.disabled = !canUndo;
+    this.btnRedo.disabled = !canRedo;
+  }
+
+  setSerialOpen(open: boolean): void {
+    this.serialOpen = open;
+    this.serialOutputEl.classList.toggle('is-hidden', !open);
+    this.btnSerialToggle.setAttribute('aria-expanded', String(open));
+    this.btnSerialToggle.textContent = open
+      ? '📟 Монитор порта ▾'
+      : '📟 Монитор порта ▸';
+  }
+
+  clearSerial(): void {
+    this.serialLines = [''];
+    this.serialOutputEl.textContent = '';
+  }
+
+  appendSerial(text: string, newline: boolean): void {
+    if (!this.serialOpen) {
+      this.setSerialOpen(true);
+    }
+    const parts = text.split('\n');
+    for (let i = 0; i < parts.length; i++) {
+      if (i > 0) this.serialLines.push('');
+      this.serialLines[this.serialLines.length - 1] += parts[i];
+    }
+    if (newline) {
+      this.serialLines.push('');
+    }
+    // Cap buffer at 200 lines to keep the browser snappy
+    const maxLines = 200;
+    if (this.serialLines.length > maxLines) {
+      this.serialLines = this.serialLines.slice(this.serialLines.length - maxLines);
+    }
+    this.serialOutputEl.textContent = this.serialLines.join('\n');
+    this.serialOutputEl.scrollTop = this.serialOutputEl.scrollHeight;
   }
 
   setCodeStatus(running: boolean, error: { message: string; line?: number } | null): void {

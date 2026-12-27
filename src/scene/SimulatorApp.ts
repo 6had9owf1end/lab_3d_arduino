@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { EventBus } from '../core/EventBus';
+import { HistoryManager } from '../core/HistoryManager';
 import { PinRegistry } from '../core/PinRegistry';
 import {
   LED_COLOR_SPECS,
@@ -9,6 +10,7 @@ import {
   type SelectionState,
   type TooltipState,
   type WireColorId,
+  type WorkbenchSnapshot,
 } from '../core/types';
 import type { MissionPreset } from '../missions/types';
 import type { SimulationState } from '../physics/types';
@@ -29,6 +31,8 @@ export interface AppUiCallbacks {
   onDrawingWireChange: (active: boolean) => void;
   onSimulationStateChange?: (state: SimulationState) => void;
   onSuggestEcoMode?: (avgFrameMs: number) => void;
+  onHistoryChange?: (canUndo: boolean, canRedo: boolean) => void;
+  onBatchPhysics?: (batching: boolean) => void;
 }
 
 export class SimulatorApp {
@@ -61,6 +65,8 @@ export class SimulatorApp {
   private lastPointerMoveTime = 0;
   private pointerThrottleTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingPointer: { x: number; y: number } | null = null;
+  private readonly history = new HistoryManager(40);
+  private suppressHistory = false;
   private ready = false;
 
   constructor(
@@ -155,9 +161,13 @@ export class SimulatorApp {
     this.simUnsub = this.eventBus.onSimulationStateChanged((state) => {
       this.applySimulationState(state);
     });
+    this.history.onChange((canUndo, canRedo) => {
+      this.ui.onHistoryChange?.(canUndo, canRedo);
+    });
 
     this.bindEvents();
     this.ready = true;
+    this.history.reset(this.exportWorkbenchSnapshot());
     this.simScene.invalidateShadows();
   }
 
@@ -250,23 +260,95 @@ export class SimulatorApp {
     this.simScene.invalidateShadows();
   }
 
+  exportWorkbenchSnapshot(): WorkbenchSnapshot {
+    return {
+      components: this.componentPlacer.exportComponents(),
+      wires: this.wireManager.exportWires(),
+    };
+  }
+
+  private pushHistory(): void {
+    if (!this.ready || this.suppressHistory) return;
+    this.history.push(this.exportWorkbenchSnapshot());
+  }
+
+  applyWorkbenchSnapshot(snapshot: WorkbenchSnapshot, resetHistory = false): void {
+    if (!this.ready) return;
+    this.suppressHistory = true;
+    this.ui.onBatchPhysics?.(true);
+    try {
+      this.clearWorkbench();
+      for (const c of snapshot.components) {
+        this.componentPlacer.placeSavedComponent(c);
+      }
+      for (const w of snapshot.wires) {
+        this.wireManager.connectPreset(w.fromPinId, w.toPinId, w.color);
+      }
+    } finally {
+      this.ui.onBatchPhysics?.(false);
+      this.suppressHistory = false;
+    }
+    if (resetHistory) {
+      this.history.reset(this.exportWorkbenchSnapshot());
+    }
+    this.syncSelectionUi();
+    this.simScene.invalidateShadows();
+  }
+
+  clearWorkbenchWithHistory(): void {
+    if (!this.ready) return;
+    this.ui.onBatchPhysics?.(true);
+    try {
+      this.clearWorkbench();
+    } finally {
+      this.ui.onBatchPhysics?.(false);
+    }
+    this.pushHistory();
+  }
+
+  undo(): void {
+    if (!this.ready) return;
+    this.cancelActiveToolOrSelection();
+    const prev = this.history.undo();
+    if (prev) {
+      this.applyWorkbenchSnapshot(prev, false);
+    }
+  }
+
+  redo(): void {
+    if (!this.ready) return;
+    this.cancelActiveToolOrSelection();
+    const next = this.history.redo();
+    if (next) {
+      this.applyWorkbenchSnapshot(next, false);
+    }
+  }
+
   loadMissionPreset(preset?: MissionPreset): void {
     if (!this.ready) return;
-    this.clearWorkbench();
-    if (!preset) return;
-
-    for (const c of preset.components) {
-      this.componentPlacer.placePreset(
-        c.kind,
-        c.pinA,
-        c.pinB,
-        c.rotationDeg,
-        c.resistanceOhms,
-      );
+    this.suppressHistory = true;
+    this.ui.onBatchPhysics?.(true);
+    try {
+      this.clearWorkbench();
+      if (preset) {
+        for (const c of preset.components) {
+          this.componentPlacer.placePreset(
+            c.kind,
+            c.pinA,
+            c.pinB,
+            c.rotationDeg,
+            c.resistanceOhms,
+          );
+        }
+        for (const w of preset.wires) {
+          this.wireManager.connectPreset(w.fromPinId, w.toPinId, w.color);
+        }
+      }
+    } finally {
+      this.ui.onBatchPhysics?.(false);
+      this.suppressHistory = false;
     }
-    for (const w of preset.wires) {
-      this.wireManager.connectPreset(w.fromPinId, w.toPinId, w.color);
-    }
+    this.history.reset(this.exportWorkbenchSnapshot());
     this.simScene.invalidateShadows();
   }
 
@@ -283,6 +365,7 @@ export class SimulatorApp {
     const sel = this.componentPlacer.getSelectedInfo();
     if (!sel || sel.kind !== 'resistor') return;
     if (this.componentPlacer.setComponentResistance(sel.id, ohms)) {
+      this.pushHistory();
       this.syncSelectionUi();
       this.simScene.requestRender();
     }
@@ -297,6 +380,7 @@ export class SimulatorApp {
     const sel = this.componentPlacer.getSelectedInfo();
     if (!sel || sel.kind !== 'led') return;
     if (this.componentPlacer.setComponentLedColor(sel.id, color)) {
+      this.pushHistory();
       this.syncSelectionUi();
       this.simScene.requestRender();
     }
@@ -427,7 +511,10 @@ export class SimulatorApp {
     if (bz) {
       if (bz.selfShorted) return { subtext: 'Закорочена сама на себя', alert: true };
       if (bz.reversedPolarity) return { subtext: 'Перепутана полярность (+/-)', alert: true };
-      if (bz.active) return { subtext: `Звучит 880 Гц · ${bz.currentMa.toFixed(1)} мА`, alert: false };
+      if (bz.active) {
+        const freq = Math.round(bz.frequencyHz ?? 880);
+        return { subtext: `Звучит ${freq} Гц · ${bz.currentMa.toFixed(1)} мА`, alert: false };
+      }
       return { subtext: st.running ? `${bz.currentMa.toFixed(1)} мА (тихо)` : 'Остановлено', alert: false };
     }
 
@@ -520,6 +607,7 @@ export class SimulatorApp {
     const info = this.wireManager.getSelectedInfo();
     if (!info) return;
     this.wireManager.setWireColor(info.id, color);
+    this.pushHistory();
     this.syncSelectionUi();
     this.simScene.requestRender();
   }
@@ -527,6 +615,7 @@ export class SimulatorApp {
   deleteSelection(): void {
     if (!this.ready) return;
     if (this.componentPlacer.deleteSelected() || this.wireManager.deleteSelected()) {
+      this.pushHistory();
       this.syncSelectionUi();
       this.simScene.invalidateShadows();
     }
@@ -835,6 +924,7 @@ export class SimulatorApp {
       if (this.componentPlacer.commitMove()) {
         this.ui.onMovingChange(false);
         this.ui.onTooltipChange({ visible: false, text: '', screenX: 0, screenY: 0 });
+        this.pushHistory();
         this.syncSelectionUi();
         this.simScene.invalidateShadows();
       }
@@ -844,6 +934,7 @@ export class SimulatorApp {
     // 2. Click-to-place component
     if (this.componentPlacer.getActiveKind()) {
       if (this.componentPlacer.tryPlace()) {
+        this.pushHistory();
         this.simScene.invalidateShadows();
       }
       return;
@@ -857,6 +948,7 @@ export class SimulatorApp {
         this.lastHoveredPinId = null;
         this.ui.onDrawingWireChange(false);
         this.ui.onTooltipChange({ visible: false, text: '', screenX: 0, screenY: 0 });
+        this.pushHistory();
         this.simScene.invalidateShadows();
       }
       return;
@@ -906,12 +998,27 @@ export class SimulatorApp {
     const tag = (ev.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
+    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey) {
+      if (ev.code === 'KeyZ') {
+        ev.preventDefault();
+        if (ev.shiftKey) this.redo();
+        else this.undo();
+        return;
+      }
+      if (ev.code === 'KeyY') {
+        ev.preventDefault();
+        this.redo();
+        return;
+      }
+    }
+
     if (ev.code === 'KeyR') {
       if (this.componentPlacer.isMoving() || this.componentPlacer.getActiveKind()) {
         this.componentPlacer.rotate90();
         this.simScene.requestRender();
       } else if (this.componentPlacer.getSelectedId() && !this.wireManager.isDrawing()) {
         if (this.componentPlacer.rotateSelectedInPlace()) {
+          this.pushHistory();
           this.syncSelectionUi();
           this.simScene.invalidateShadows();
         }

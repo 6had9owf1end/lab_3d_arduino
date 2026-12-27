@@ -4,6 +4,7 @@ import type { PinRegistry } from '../core/PinRegistry';
 import {
   WIRE_COLOR_HEX,
   type PinRecord,
+  type SavedWire,
   type WireColorId,
   type WireRecord,
 } from '../core/types';
@@ -151,6 +152,18 @@ export class WireManager {
     this.colorCursor++;
     this.cancelWire();
     return this.createFinalWire(fromPin, targetPin, color);
+  }
+
+  exportWires(): SavedWire[] {
+    const list: SavedWire[] = [];
+    for (const entry of this.entries.values()) {
+      list.push({
+        fromPinId: entry.record.fromPinId,
+        toPinId: entry.record.toPinId,
+        color: entry.record.color,
+      });
+    }
+    return list;
   }
 
   connectPreset(fromPinId: string, toPinId: string, color: WireColorId): boolean {

@@ -13,7 +13,7 @@ export type ComponentKind =
   | 'potentiometer'
   | 'ldr'
   | 'rgb_led';
-export type DigitalPinMode = 'INPUT' | 'OUTPUT';
+export type DigitalPinMode = 'INPUT' | 'OUTPUT' | 'INPUT_PULLUP';
 export type LedColorId = 'red' | 'yellow' | 'green';
 export type CameraPresetId = 'assembly' | 'isometric' | 'reset';
 export type WireColorId = 'red' | 'black' | 'blue' | 'green' | 'yellow';
@@ -154,6 +154,53 @@ export interface DigitalWriteEvent {
 
 export interface DigitalPinsResetEvent {
   allInput?: boolean;
+}
+
+export interface AnalogWriteEvent {
+  pin: number;
+  pinId: string;
+  value: number;
+  voltage: number;
+}
+
+export interface ToneEvent {
+  pin: number;
+  pinId: string;
+  frequency: number | null;
+}
+
+export interface SerialOutputEvent {
+  text: string;
+  newline: boolean;
+}
+
+export interface SavedComponent {
+  kind: ComponentKind;
+  pins: Record<string, string>;
+  rotationDeg: number;
+  resistanceOhms?: number;
+  ledColor?: LedColorId;
+  potPosition?: number;
+  lightLevel?: number;
+}
+
+export interface SavedWire {
+  fromPinId: string;
+  toPinId: string;
+  color: WireColorId;
+}
+
+export interface WorkbenchSnapshot {
+  components: SavedComponent[];
+  wires: SavedWire[];
+}
+
+export interface ArduinoProjectFile {
+  version: 1;
+  savedAt?: string;
+  components: SavedComponent[];
+  wires: SavedWire[];
+  code: string;
 }
 
 export type SelectionState =

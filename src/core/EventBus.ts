@@ -1,11 +1,14 @@
 import type { SimulationState } from '../physics/types';
 import type {
+  AnalogWriteEvent,
   ComponentPlacedEvent,
   ComponentRemovedEvent,
   ComponentUpdatedEvent,
   DigitalPinModeEvent,
   DigitalPinsResetEvent,
   DigitalWriteEvent,
+  SerialOutputEvent,
+  ToneEvent,
   WireConnectedEvent,
   WireRemovedEvent,
 } from './types';
@@ -25,6 +28,9 @@ export class EventBus {
   private digitalPinModeListeners = new Set<Listener<DigitalPinModeEvent>>();
   private digitalWriteListeners = new Set<Listener<DigitalWriteEvent>>();
   private digitalPinsResetListeners = new Set<Listener<DigitalPinsResetEvent>>();
+  private analogWriteListeners = new Set<Listener<AnalogWriteEvent>>();
+  private toneChangeListeners = new Set<Listener<ToneEvent>>();
+  private serialOutputListeners = new Set<Listener<SerialOutputEvent>>();
   private simulationStateListeners = new Set<Listener<SimulationState>>();
 
   onComponentPlaced(cb: Listener<ComponentPlacedEvent>): () => void {
@@ -111,6 +117,39 @@ export class EventBus {
 
   emitDigitalPinsReset(payload: DigitalPinsResetEvent): void {
     for (const cb of this.digitalPinsResetListeners) {
+      cb(payload);
+    }
+  }
+
+  onAnalogWrite(cb: Listener<AnalogWriteEvent>): () => void {
+    this.analogWriteListeners.add(cb);
+    return () => this.analogWriteListeners.delete(cb);
+  }
+
+  emitAnalogWrite(payload: AnalogWriteEvent): void {
+    for (const cb of this.analogWriteListeners) {
+      cb(payload);
+    }
+  }
+
+  onToneChange(cb: Listener<ToneEvent>): () => void {
+    this.toneChangeListeners.add(cb);
+    return () => this.toneChangeListeners.delete(cb);
+  }
+
+  emitToneChange(payload: ToneEvent): void {
+    for (const cb of this.toneChangeListeners) {
+      cb(payload);
+    }
+  }
+
+  onSerialOutput(cb: Listener<SerialOutputEvent>): () => void {
+    this.serialOutputListeners.add(cb);
+    return () => this.serialOutputListeners.delete(cb);
+  }
+
+  emitSerialOutput(payload: SerialOutputEvent): void {
+    for (const cb of this.serialOutputListeners) {
       cb(payload);
     }
   }

@@ -1,5 +1,6 @@
 import { BuzzerAudio } from './audio/BuzzerAudio';
 import { EventBus } from './core/EventBus';
+import { parseProjectJson, serializeProject } from './core/ProjectSerializer';
 import { MissionManager } from './missions/MissionManager';
 import type { AppMode } from './missions/types';
 import { ArduinoRunner } from './physics/ArduinoRunner';
@@ -215,9 +216,51 @@ const hud = new HudController({
   },
   onClearBoard: () => {
     arduinoRunner.stop();
-    app.clearWorkbench();
-    simulationEngine.resetAll(false);
+    app.clearWorkbenchWithHistory();
+    simulationEngine.setRunning(false);
+    simulationEngine.repairBurnedComponents();
     refreshMissionUi(false);
+  },
+  onUndo: () => {
+    arduinoRunner.stop();
+    app.undo();
+  },
+  onRedo: () => {
+    arduinoRunner.stop();
+    app.redo();
+  },
+  onSaveProject: () => {
+    const json = serializeProject(app.exportWorkbenchSnapshot(), hud.getCode());
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'project.arduino.json';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+  onLoadProject: (rawText) => {
+    try {
+      const project = parseProjectJson(rawText);
+      arduinoRunner.stop();
+      if (missionManager.getMode() !== 'free') {
+        switchMode('free', true);
+      }
+      simulationEngine.setRunning(false);
+      simulationEngine.repairBurnedComponents();
+      app.applyWorkbenchSnapshot(
+        { components: project.components, wires: project.wires },
+        true,
+      );
+      hud.setCode(project.code);
+      hud.clearSerial();
+      hud.appendSerial('Проект загружен успешно.', true);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      window.alert(`Не удалось открыть проект: ${msg}`);
+    }
   },
   onResistorOhmsChange: (ohms) => {
     if (currentSelectionType === 'component' && currentSelectedKind === 'resistor') {
@@ -256,6 +299,7 @@ const hud = new HudController({
 });
 
 arduinoRunner.onStatusChange((st) => hud.setCodeStatus(st.running, st.error));
+eventBus.onSerialOutput((ev) => hud.appendSerial(ev.text, ev.newline));
 
 app = new SimulatorApp(viewport, eventBus, {
   onTooltipChange: (state) => hud.setTooltip(state),
@@ -275,6 +319,8 @@ app = new SimulatorApp(viewport, eventBus, {
     }
   },
   onSuggestEcoMode: (avgMs) => hud.showEcoSuggestion(avgMs),
+  onHistoryChange: (canUndo, canRedo) => hud.setHistoryState(canUndo, canRedo),
+  onBatchPhysics: (batching) => simulationEngine.setBatchMode(batching),
 });
 
 const initialEco = readSavedEcoMode();

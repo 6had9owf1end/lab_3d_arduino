@@ -7,6 +7,7 @@ import {
   type LedColorId,
   type PinRecord,
   type PlacedComponentRecord,
+  type SavedComponent,
 } from '../core/types';
 import type { LedSimState, RgbLedSimState, SimulationState } from '../physics/types';
 import {
@@ -783,6 +784,54 @@ export class ComponentPlacer {
     return this.placeAtPins(kind, pinsByName, center, rotationDeg, resistanceOhms, ledColor);
   }
 
+  exportComponents(): SavedComponent[] {
+    const list: SavedComponent[] = [];
+    for (const entry of this.entries.values()) {
+      const r = entry.record;
+      list.push({
+        kind: r.kind,
+        pins: { ...r.pins },
+        rotationDeg: r.rotationDeg,
+        ...(r.resistanceOhms !== undefined ? { resistanceOhms: r.resistanceOhms } : {}),
+        ...(r.ledColor !== undefined ? { ledColor: r.ledColor } : {}),
+        ...(r.potPosition !== undefined ? { potPosition: r.potPosition } : {}),
+        ...(r.lightLevel !== undefined ? { lightLevel: r.lightLevel } : {}),
+      });
+    }
+    return list;
+  }
+
+  placeSavedComponent(saved: SavedComponent): boolean {
+    const { legsSpec } = this.getSpec(saved.kind);
+    const pinsByName: Record<string, PinRecord> = {};
+    for (const leg of legsSpec.legs) {
+      const pinId = saved.pins[leg.name];
+      if (!pinId) return false;
+      const pin = this.pinRegistry.getById(pinId);
+      if (!pin || pin.occupied) return false;
+      pinsByName[leg.name] = pin;
+    }
+    const anchor = legsSpec.legs[0];
+    const rotY = (saved.rotationDeg * Math.PI) / 180;
+    const rotatedOffset = anchor.localPos.clone().applyAxisAngle(this.yAxis, rotY);
+    const pin0 = pinsByName[anchor.name];
+    const center = new THREE.Vector3(
+      pin0.worldPos.x - rotatedOffset.x,
+      pin0.worldPos.y,
+      pin0.worldPos.z - rotatedOffset.z,
+    );
+    return this.placeAtPins(
+      saved.kind,
+      pinsByName,
+      center,
+      saved.rotationDeg,
+      saved.resistanceOhms,
+      saved.ledColor,
+      saved.potPosition,
+      saved.lightLevel,
+    );
+  }
+
   private placeAtPins(
     kind: ComponentKind,
     pinsByName: Record<string, PinRecord>,
@@ -790,6 +839,8 @@ export class ComponentPlacer {
     rotDeg: number,
     presetResistanceOhms?: number,
     presetLedColor?: LedColorId,
+    presetPotPosition?: number,
+    presetLightLevel?: number,
   ): boolean {
     const { template } = this.getSpec(kind);
     const rotY = (rotDeg * Math.PI) / 180;
@@ -799,8 +850,14 @@ export class ComponentPlacer {
         : undefined;
     const ledColor = kind === 'led' ? (presetLedColor ?? this.nextLedColor) : undefined;
     const pressed = kind === 'button' ? false : undefined;
-    const potPosition = kind === 'potentiometer' ? 0.5 : undefined;
-    const lightLevel = kind === 'ldr' ? 0.5 : undefined;
+    const potPosition =
+      kind === 'potentiometer'
+        ? Math.min(Math.max(presetPotPosition ?? 0.5, 0), 1)
+        : undefined;
+    const lightLevel =
+      kind === 'ldr'
+        ? Math.min(Math.max(presetLightLevel ?? 0.5, 0), 1)
+        : undefined;
 
     const id = `${kind}_${this.nextId++}`;
     const obj = template.clone(true);

@@ -36,6 +36,10 @@ export class SimulationEngine {
   private d13High = false;
   private pinModes: Record<string, DigitalPinMode> = createInitialPinModes(false);
   private digitalStates: Record<string, boolean> = createInitialDigitalStates();
+  private analogVoltages: Record<string, number> = {};
+  private toneFrequencies: Record<string, number> = {};
+  private batchDepth = 0;
+  private batchDirty = false;
   private readonly components = new Map<string, PhysicsComponent>();
   private readonly wires = new Map<string, PhysicsWire>();
   private readonly burnedIds = new Set<string>();
@@ -102,15 +106,40 @@ export class SimulationEngine {
         this.recalculate();
       }),
       eventBus.onDigitalPinMode((e) => {
-        if (this.pinModes[e.pinId] === e.mode) return;
+        const hadAnalog = e.pinId in this.analogVoltages;
+        const hadTone = e.pinId in this.toneFrequencies;
+        if (this.pinModes[e.pinId] === e.mode && !hadAnalog && !hadTone) return;
         this.pinModes[e.pinId] = e.mode;
+        if (e.mode !== 'OUTPUT') {
+          delete this.analogVoltages[e.pinId];
+          delete this.toneFrequencies[e.pinId];
+        }
         this.syncD13Flag();
         this.recalculate();
       }),
       eventBus.onDigitalWrite((e) => {
-        if (this.digitalStates[e.pinId] === e.high) return;
+        const hadAnalog = e.pinId in this.analogVoltages;
+        if (this.digitalStates[e.pinId] === e.high && !hadAnalog) return;
+        delete this.analogVoltages[e.pinId];
         this.digitalStates[e.pinId] = e.high;
         this.syncD13Flag();
+        this.recalculate();
+      }),
+      eventBus.onAnalogWrite((e) => {
+        this.pinModes[e.pinId] = 'OUTPUT';
+        this.analogVoltages[e.pinId] = e.voltage;
+        this.digitalStates[e.pinId] = e.value > 0;
+        this.syncD13Flag();
+        this.recalculate();
+      }),
+      eventBus.onToneChange((e) => {
+        if (e.frequency === null) {
+          if (!(e.pinId in this.toneFrequencies)) return;
+          delete this.toneFrequencies[e.pinId];
+        } else {
+          if (this.toneFrequencies[e.pinId] === e.frequency) return;
+          this.toneFrequencies[e.pinId] = e.frequency;
+        }
         this.recalculate();
       }),
       eventBus.onDigitalPinsReset((e) => {
@@ -127,7 +156,23 @@ export class SimulationEngine {
   private resetDigitalPins(allInput = false): void {
     this.pinModes = createInitialPinModes(allInput);
     this.digitalStates = createInitialDigitalStates();
+    this.analogVoltages = {};
+    this.toneFrequencies = {};
     this.d13High = false;
+  }
+
+  setBatchMode(active: boolean): void {
+    if (active) {
+      this.batchDepth++;
+      return;
+    }
+    if (this.batchDepth > 0) {
+      this.batchDepth--;
+    }
+    if (this.batchDepth === 0 && this.batchDirty) {
+      this.batchDirty = false;
+      this.recalculate();
+    }
   }
 
   private createEmptyState(): SimulationState {
@@ -136,6 +181,7 @@ export class SimulationEngine {
       d13High: false,
       pinModes: { ...this.pinModes },
       digitalStates: { ...this.digitalStates },
+      pinVoltages: {},
       shortCircuit: false,
       arduinoLedOn: false,
       arduinoLedL: false,
@@ -192,11 +238,14 @@ export class SimulationEngine {
   }
 
   setD13High(high: boolean): void {
+    const hadAnalog = 'pin_D13' in this.analogVoltages;
     const changed =
       this.pinModes.pin_D13 !== 'OUTPUT' ||
       this.digitalStates.pin_D13 !== high ||
-      this.d13High !== high;
+      this.d13High !== high ||
+      hadAnalog;
     if (!changed) return;
+    delete this.analogVoltages.pin_D13;
     this.pinModes.pin_D13 = 'OUTPUT';
     this.digitalStates.pin_D13 = high;
     this.d13High = high;
@@ -233,11 +282,17 @@ export class SimulationEngine {
   }
 
   recalculate(): void {
+    if (this.batchDepth > 0) {
+      this.batchDirty = true;
+      return;
+    }
     const result = solveCircuit({
       powered: this.running,
       d13High: this.d13High,
       pinModes: this.pinModes,
       digitalStates: this.digitalStates,
+      analogVoltages: this.analogVoltages,
+      toneFrequencies: this.toneFrequencies,
       components: Array.from(this.components.values()),
       wires: Array.from(this.wires.values()),
       burnedIds: this.burnedIds,
@@ -299,6 +354,7 @@ export class SimulationEngine {
       d13High: this.d13High,
       pinModes: { ...this.pinModes },
       digitalStates: { ...this.digitalStates },
+      pinVoltages: { ...result.pinVoltages },
       shortCircuit: result.shortCircuit,
       shortCircuitMessage: result.shortCircuitMessage,
       arduinoLedOn: poweredOk,
