@@ -25,18 +25,18 @@ const CAMERA_PRESETS: Record<CameraPresetId, CameraPreset> = {
   },
 };
 
-function createLabBenchTexture(): THREE.CanvasTexture {
+function createLabBenchTexture(dark: boolean): THREE.CanvasTexture {
   const size = 512;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#e7edf3';
+  ctx.fillStyle = dark ? '#101216' : '#e7edf3';
   ctx.fillRect(0, 0, size, size);
 
   // Subtle matte noise speckles
-  ctx.fillStyle = 'rgba(100, 116, 139, 0.025)';
+  ctx.fillStyle = dark ? 'rgba(255, 255, 255, 0.015)' : 'rgba(100, 116, 139, 0.025)';
   for (let i = 0; i < 1600; i++) {
     const x = (i * 73) % size;
     const y = (i * 197 + Math.floor(i / 7) * 31) % size;
@@ -45,7 +45,7 @@ function createLabBenchTexture(): THREE.CanvasTexture {
 
   // Minor 1 cm grid (4 subdivisions per tile -> 4x4 cm tile repeated 20 times on 80x80 plane)
   const step = size / 4;
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.24)';
+  ctx.strokeStyle = dark ? 'rgba(148, 163, 184, 0.08)' : 'rgba(148, 163, 184, 0.24)';
   ctx.lineWidth = 1.25;
   for (let i = 0; i <= 4; i++) {
     const p = i * step;
@@ -61,7 +61,7 @@ function createLabBenchTexture(): THREE.CanvasTexture {
   }
 
   // Major 4 cm border accent
-  ctx.strokeStyle = 'rgba(100, 116, 139, 0.30)';
+  ctx.strokeStyle = dark ? 'rgba(148, 163, 184, 0.14)' : 'rgba(100, 116, 139, 0.30)';
   ctx.lineWidth = 2;
   ctx.strokeRect(0, 0, size, size);
 
@@ -93,7 +93,13 @@ export class SimulatorScene {
   private lastRenderTime = 0;
   private isUpdatingControls = false;
   private animationCallback: ((dt: number, nowSec: number) => boolean) | null = null;
+  private hemiLight!: THREE.HemisphereLight;
   private keyLight!: THREE.DirectionalLight;
+  private fillLight!: THREE.DirectionalLight;
+  private benchMat!: THREE.MeshStandardMaterial;
+  private lightBenchTex!: THREE.CanvasTexture;
+  private darkBenchTex: THREE.CanvasTexture | null = null;
+  private darkTheme = false;
 
   private ecoMode = false;
   private wasMovingPrevFrame = false;
@@ -166,6 +172,7 @@ export class SimulatorScene {
   private setupLights(): void {
     const hemi = new THREE.HemisphereLight(0xffffff, 0xcbd5e1, 1.15);
     hemi.position.set(0, 20, 0);
+    this.hemiLight = hemi;
     this.scene.add(hemi);
 
     const keyLight = new THREE.DirectionalLight(0xfffdf8, 1.65);
@@ -186,23 +193,67 @@ export class SimulatorScene {
 
     const fillLight = new THREE.DirectionalLight(0xdbeafe, 0.45);
     fillLight.position.set(-10, 8, -10);
+    this.fillLight = fillLight;
     this.scene.add(fillLight);
   }
 
   private setupBench(): void {
-    const benchTexture = createLabBenchTexture();
+    this.lightBenchTex = createLabBenchTexture(false);
     const tableGeo = new THREE.PlaneGeometry(80, 80);
     tableGeo.rotateX(-Math.PI / 2);
-    const tableMat = new THREE.MeshStandardMaterial({
-      map: benchTexture,
+    this.benchMat = new THREE.MeshStandardMaterial({
+      map: this.lightBenchTex,
       roughness: 0.92,
       metalness: 0.02,
     });
-    const table = new THREE.Mesh(tableGeo, tableMat);
+    const table = new THREE.Mesh(tableGeo, this.benchMat);
     table.receiveShadow = true;
     table.position.y = 0;
     table.name = 'lab_bench';
     this.scene.add(table);
+  }
+
+  isDarkTheme(): boolean {
+    return this.darkTheme;
+  }
+
+  setDarkTheme(enabled: boolean): void {
+    if (this.darkTheme === enabled) return;
+    this.darkTheme = enabled;
+
+    const bgHex = enabled ? '#101216' : '#eaf0f6';
+    (this.scene.background as THREE.Color).set(bgHex);
+    if (this.scene.fog instanceof THREE.Fog) {
+      this.scene.fog.color.set(bgHex);
+    }
+
+    if (enabled) {
+      if (!this.darkBenchTex) {
+        this.darkBenchTex = createLabBenchTexture(true);
+      }
+      this.benchMat.map = this.darkBenchTex;
+      this.hemiLight.color.setHex(0xc7d2fe);
+      this.hemiLight.groundColor.setHex(0x1e293b);
+      this.hemiLight.intensity = 0.5;
+      this.keyLight.color.setHex(0xdbeafe);
+      this.keyLight.intensity = 0.68;
+      this.fillLight.color.setHex(0x93c5fd);
+      this.fillLight.intensity = 0.22;
+      this.renderer.toneMappingExposure = 1.1;
+    } else {
+      this.benchMat.map = this.lightBenchTex;
+      this.hemiLight.color.setHex(0xffffff);
+      this.hemiLight.groundColor.setHex(0xcbd5e1);
+      this.hemiLight.intensity = 1.15;
+      this.keyLight.color.setHex(0xfffdf8);
+      this.keyLight.intensity = 1.65;
+      this.fillLight.color.setHex(0xdbeafe);
+      this.fillLight.intensity = 0.45;
+      this.renderer.toneMappingExposure = 1.05;
+    }
+    this.benchMat.needsUpdate = true;
+
+    this.invalidateShadows();
   }
 
   placeBoards(arduino: THREE.Group, breadboard: THREE.Group): void {
@@ -390,6 +441,8 @@ export class SimulatorScene {
       this.rafId = null;
     }
     window.removeEventListener('resize', this.onResizeBound);
+    this.lightBenchTex?.dispose();
+    this.darkBenchTex?.dispose();
     this.controls.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();

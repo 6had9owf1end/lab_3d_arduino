@@ -10,6 +10,7 @@ import { RESISTOR_PRESETS } from './utils/resistorColorCode';
 import './styles.css';
 
 const ECO_STORAGE_KEY = 'arduino3d_eco_mode';
+const THEME_STORAGE_KEY = 'arduino3d_theme';
 
 function readSavedEcoMode(): boolean {
   try {
@@ -22,6 +23,22 @@ function readSavedEcoMode(): boolean {
 function saveEcoMode(enabled: boolean): void {
   try {
     window.localStorage.setItem(ECO_STORAGE_KEY, enabled ? '1' : '0');
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function readSavedDarkTheme(): boolean {
+  try {
+    return window.localStorage.getItem(THEME_STORAGE_KEY) === 'dark';
+  } catch {
+    return false;
+  }
+}
+
+function saveDarkTheme(enabled: boolean): void {
+  try {
+    window.localStorage.setItem(THEME_STORAGE_KEY, enabled ? 'dark' : 'light');
   } catch {
     // Ignore storage errors
   }
@@ -125,6 +142,12 @@ const applyEcoMode = (enabled: boolean) => {
   saveEcoMode(enabled);
 };
 
+const applyDarkTheme = (enabled: boolean) => {
+  app.setDarkTheme(enabled);
+  hud.setDarkTheme(enabled);
+  saveDarkTheme(enabled);
+};
+
 const hud = new HudController({
   onCameraPreset: (preset) => app.setCameraPreset(preset),
   onXRayToggle: (enabled) => app.setXRay(enabled),
@@ -145,6 +168,7 @@ const hud = new HudController({
   onRepairBurned: () => simulationEngine.repairBurnedComponents(),
   onToggleEcoMode: () => applyEcoMode(!app.isEcoMode()),
   onEnableEcoMode: () => applyEcoMode(true),
+  onToggleTheme: () => applyDarkTheme(!app.isDarkTheme()),
   onSetMode: (mode) => switchMode(mode, false),
   onSelectMission: (idx) => {
     missionManager.selectMission(idx);
@@ -254,7 +278,9 @@ app = new SimulatorApp(viewport, eventBus, {
 });
 
 const initialEco = readSavedEcoMode();
+const initialDark = readSavedDarkTheme();
 hud.setEcoMode(initialEco);
+hud.setDarkTheme(initialDark);
 
 app
   .init()
@@ -262,6 +288,9 @@ app
     sceneReady = true;
     if (initialEco) {
       app.setEcoMode(true);
+    }
+    if (initialDark) {
+      app.setDarkTheme(true);
     }
     hud.hideLoading();
     loadCurrentMission();

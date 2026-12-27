@@ -14,6 +14,7 @@ import {
   formatResistance,
   getResistorBands,
 } from '../utils/resistorColorCode';
+import { attachGlowToMesh } from './GlowSprite';
 import type { ComponentLegSpec, LoadedModels } from './ModelLoader';
 import type { PinInteractionLayer } from './PinInteractionLayer';
 
@@ -37,6 +38,8 @@ interface PlacedEntry {
   buttonCap?: THREE.Object3D;
   buttonCapRestY?: number;
   potKnob?: THREE.Object3D;
+  glowSprite?: THREE.Sprite;
+  glowMaterial?: THREE.SpriteMaterial;
 }
 
 interface MovingState {
@@ -99,6 +102,7 @@ export class ComponentPlacer {
 
   private selectedId: string | null = null;
   private movingState: MovingState | null = null;
+  private darkTheme = false;
   private nextId = 1;
   private readonly entries = new Map<string, PlacedEntry>();
   private readonly snapPlane: THREE.Plane;
@@ -120,6 +124,19 @@ export class ComponentPlacer {
 
   getActiveKind(): ComponentKind | null {
     return this.activeKind;
+  }
+
+  setDarkTheme(enabled: boolean): void {
+    if (this.darkTheme === enabled) return;
+    this.darkTheme = enabled;
+    const nowSec = performance.now() * 0.001;
+    for (const entry of this.entries.values()) {
+      if (entry.record.kind === 'led') {
+        this.applyLedVisual(entry, nowSec);
+      } else if (entry.record.kind === 'rgb_led') {
+        this.applyRgbVisual(entry, nowSec);
+      }
+    }
   }
 
   isMoving(): boolean {
@@ -802,6 +819,8 @@ export class ComponentPlacer {
     let buttonCap: THREE.Object3D | undefined;
     let buttonCapRestY: number | undefined;
     let potKnob: THREE.Object3D | undefined;
+    let glowSprite: THREE.Sprite | undefined;
+    let glowMaterial: THREE.SpriteMaterial | undefined;
 
     const ledSpec = ledColor ? LED_COLOR_SPECS[ledColor] : undefined;
 
@@ -822,6 +841,12 @@ export class ComponentPlacer {
         kind === 'led' && (mesh.name === 'led_bulb' || mesh.parent?.name === 'led_bulb');
       const isRgbBulb =
         kind === 'rgb_led' && (mesh.name === 'rgb_bulb' || mesh.parent?.name === 'rgb_bulb');
+
+      if ((isBulb || isRgbBulb) && !glowSprite) {
+        const attached = attachGlowToMesh(mesh, ledSpec?.glowHex ?? '#ffffff', 0.02);
+        glowSprite = attached.sprite;
+        glowMaterial = attached.material;
+      }
 
       const cloneMat = (m: THREE.Material): THREE.MeshStandardMaterial => {
         const cloned = m.clone() as THREE.MeshStandardMaterial;
@@ -900,6 +925,8 @@ export class ComponentPlacer {
       buttonCap,
       buttonCapRestY,
       potKnob,
+      glowSprite,
+      glowMaterial,
     });
 
     this.eventBus.emitComponentPlaced({
@@ -926,6 +953,7 @@ export class ComponentPlacer {
       for (const mat of entry.materials) {
         mat.dispose();
       }
+      entry.glowMaterial?.dispose();
       for (const pinId of Object.values(entry.record.pins)) {
         this.pinRegistry.release(pinId);
       }
@@ -1002,10 +1030,12 @@ export class ComponentPlacer {
     const allBurned =
       r.status === 'BURNED' && g.status === 'BURNED' && b.status === 'BURNED';
 
-    let cr = norm(r);
-    let cg = norm(g);
-    let cb = norm(b);
+    const cr = norm(r);
+    const cg = norm(g);
+    const cb = norm(b);
+    const peak = Math.max(cr, cg, cb);
     const pulse = anyOverheat ? 0.65 + 0.35 * Math.sin(nowSec * Math.PI * 16) : 1.0;
+    const emissiveBoost = this.darkTheme ? 1.35 : 1.0;
 
     for (const bulb of entry.bulbMaterials) {
       const m = bulb.mat;
@@ -1022,7 +1052,7 @@ export class ComponentPlacer {
         );
         m.opacity = 0.9;
         m.emissive.setRGB(cr, cg, cb);
-        m.emissiveIntensity = (0.7 + Math.max(cr, cg, cb) * 1.9) * pulse;
+        m.emissiveIntensity = (0.7 + peak * 1.9) * pulse * emissiveBoost;
       } else {
         m.color.copy(bulb.baseColor);
         m.opacity = bulb.baseOpacity;
@@ -1030,11 +1060,29 @@ export class ComponentPlacer {
         m.emissiveIntensity = 0;
       }
     }
+
+    if (entry.glowSprite && entry.glowMaterial) {
+      if (allBurned || cr + cg + cb <= 0.01) {
+        entry.glowSprite.visible = false;
+      } else {
+        const gCurve = Math.pow(peak, 0.72);
+        entry.glowSprite.visible = true;
+        entry.glowMaterial.color.setRGB(cr / peak, cg / peak, cb / peak);
+        entry.glowMaterial.opacity = Math.min(
+          1,
+          (0.16 + gCurve * 0.66) * pulse * (this.darkTheme ? 1.25 : 0.92),
+        );
+        const s = (0.75 + gCurve * 1.2) * (this.darkTheme ? 1.18 : 1.0);
+        entry.glowSprite.scale.set(s, s, 1);
+      }
+    }
     return anyOverheat;
   }
 
   private applyLedVisual(entry: PlacedEntry, nowSec: number): void {
     const st = entry.ledState;
+    const emissiveBoost = this.darkTheme ? 1.35 : 1.0;
+
     for (const bulb of entry.bulbMaterials) {
       const m = bulb.mat;
       if (!st || st.status === 'OFF') {
@@ -1043,22 +1091,51 @@ export class ComponentPlacer {
         m.emissive.set('#000000');
         m.emissiveIntensity = 0;
       } else if (st.status === 'NORMAL') {
-        const norm = Math.min(Math.max((st.currentMa - 1) / 24, 0), 1);
+        const t = Math.min(Math.max((st.currentMa - 1) / 19, 0), 1);
+        const gCurve = Math.pow(t, 0.72);
         m.color.copy(bulb.baseColor);
-        m.opacity = 0.84 + norm * 0.12;
+        m.opacity = 0.84 + gCurve * 0.12;
         m.emissive.copy(bulb.glowColor);
-        m.emissiveIntensity = 0.35 + norm * 2.25;
+        m.emissiveIntensity = (0.35 + gCurve * 2.15) * emissiveBoost;
       } else if (st.status === 'OVERHEAT') {
         const pulse = 0.5 + 0.5 * Math.sin(nowSec * Math.PI * 16);
         m.color.copy(bulb.baseColor);
         m.opacity = 0.96;
         m.emissive.copy(LED_OVERHEAT_COLOR);
-        m.emissiveIntensity = 1.3 + pulse * 2.2;
+        m.emissiveIntensity = (1.3 + pulse * 2.2) * emissiveBoost;
       } else if (st.status === 'BURNED') {
         m.color.copy(LED_BURNED_COLOR);
         m.opacity = 0.95;
         m.emissive.set('#000000');
         m.emissiveIntensity = 0;
+      }
+    }
+
+    if (entry.glowSprite && entry.glowMaterial) {
+      if (!st || st.status === 'OFF' || st.status === 'BURNED') {
+        entry.glowSprite.visible = false;
+      } else if (st.status === 'NORMAL') {
+        const t = Math.min(Math.max((st.currentMa - 1) / 19, 0), 1);
+        const gCurve = Math.pow(t, 0.72);
+        const glowColor = entry.bulbMaterials[0]?.glowColor;
+        if (glowColor) entry.glowMaterial.color.copy(glowColor);
+        entry.glowSprite.visible = true;
+        entry.glowMaterial.opacity = Math.min(
+          1,
+          (0.14 + gCurve * 0.62) * (this.darkTheme ? 1.28 : 0.92),
+        );
+        const s = (0.65 + gCurve * 1.15) * (this.darkTheme ? 1.18 : 1.0);
+        entry.glowSprite.scale.set(s, s, 1);
+      } else if (st.status === 'OVERHEAT') {
+        const pulse = 0.5 + 0.5 * Math.sin(nowSec * Math.PI * 16);
+        entry.glowMaterial.color.copy(LED_OVERHEAT_COLOR);
+        entry.glowSprite.visible = true;
+        entry.glowMaterial.opacity = Math.min(
+          1,
+          (0.65 + pulse * 0.35) * (this.darkTheme ? 1.15 : 0.95),
+        );
+        const s = (1.6 + pulse * 0.55) * (this.darkTheme ? 1.14 : 1.0);
+        entry.glowSprite.scale.set(s, s, 1);
       }
     }
   }
@@ -1110,6 +1187,7 @@ export class ComponentPlacer {
     for (const mat of entry.materials) {
       mat.dispose();
     }
+    entry.glowMaterial?.dispose();
     for (const pinId of Object.values(entry.record.pins)) {
       this.pinRegistry.release(pinId);
     }
@@ -1149,6 +1227,7 @@ export class ComponentPlacer {
     this.clearPreview();
     for (const entry of this.entries.values()) {
       for (const mat of entry.materials) mat.dispose();
+      entry.glowMaterial?.dispose();
     }
     this.entries.clear();
   }

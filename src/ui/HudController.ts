@@ -36,6 +36,7 @@ export interface HudActions {
   onRepairBurned: () => void;
   onToggleEcoMode: () => void;
   onEnableEcoMode: () => void;
+  onToggleTheme: () => void;
   onSetMode: (mode: AppMode) => void;
   onSelectMission: (index: number) => void;
   onResetMission: () => void;
@@ -92,6 +93,7 @@ export class HudController {
   private readonly btnClearBoard: HTMLButtonElement;
   private readonly btnRepairTop: HTMLButtonElement;
   private readonly btnEcoToggle: HTMLButtonElement;
+  private readonly btnThemeToggle: HTMLButtonElement;
   private readonly btnModeMission: HTMLButtonElement;
   private readonly btnModeFree: HTMLButtonElement;
 
@@ -185,6 +187,7 @@ export class HudController {
     this.btnClearBoard = document.getElementById('btn-clear-board') as HTMLButtonElement;
     this.btnRepairTop = document.getElementById('btn-repair-top') as HTMLButtonElement;
     this.btnEcoToggle = document.getElementById('btn-eco-toggle') as HTMLButtonElement;
+    this.btnThemeToggle = document.getElementById('btn-theme-toggle') as HTMLButtonElement;
     this.btnModeMission = document.getElementById('btn-mode-mission') as HTMLButtonElement;
     this.btnModeFree = document.getElementById('btn-mode-free') as HTMLButtonElement;
 
@@ -318,6 +321,7 @@ export class HudController {
     this.btnRepairTop.addEventListener('click', () => actions.onRepairBurned());
     repairCardBtn.addEventListener('click', () => actions.onRepairBurned());
     this.btnEcoToggle.addEventListener('click', () => actions.onToggleEcoMode());
+    this.btnThemeToggle.addEventListener('click', () => actions.onToggleTheme());
     ecoAcceptBtn.addEventListener('click', () => {
       this.alertEcoEl.classList.add('is-hidden');
       actions.onEnableEcoMode();
@@ -773,6 +777,16 @@ export class HudController {
     if (enabled) {
       this.alertEcoEl.classList.add('is-hidden');
     }
+  }
+
+  setDarkTheme(enabled: boolean): void {
+    document.documentElement.dataset.theme = enabled ? 'dark' : 'light';
+    this.btnThemeToggle.textContent = enabled ? '☀️' : '🌙';
+    this.btnThemeToggle.classList.toggle('is-active', enabled);
+    this.btnThemeToggle.setAttribute('aria-pressed', String(enabled));
+    this.btnThemeToggle.title = enabled
+      ? 'Переключить на светлую тему'
+      : 'Переключить на тёмную тему';
   }
 
   showEcoSuggestion(avgFrameMs: number): void {

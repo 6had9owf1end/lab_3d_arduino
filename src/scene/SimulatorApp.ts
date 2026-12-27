@@ -14,6 +14,7 @@ import type { MissionPreset } from '../missions/types';
 import type { SimulationState } from '../physics/types';
 import { formatResistance } from '../utils/resistorColorCode';
 import { ComponentPlacer } from './ComponentPlacer';
+import { attachGlowToMesh, disposeSharedGlowTexture } from './GlowSprite';
 import { loadAllModels } from './ModelLoader';
 import { PinInteractionLayer } from './PinInteractionLayer';
 import { SimulatorScene } from './SimulatorScene';
@@ -40,6 +41,10 @@ export class SimulatorApp {
 
   private ledOnMat: THREE.MeshStandardMaterial | null = null;
   private ledLMat: THREE.MeshStandardMaterial | null = null;
+  private ledOnGlowSprite: THREE.Sprite | null = null;
+  private ledOnGlowMat: THREE.SpriteMaterial | null = null;
+  private ledLGlowSprite: THREE.Sprite | null = null;
+  private ledLGlowMat: THREE.SpriteMaterial | null = null;
   private lastSimState: SimulationState | null = null;
   private lastBurnEventSeq = 0;
   private simUnsub: (() => void) | null = null;
@@ -105,10 +110,20 @@ export class SimulatorApp {
         this.ledOnMat = std;
         std.emissive.set('#2ecc71');
         std.emissiveIntensity = 0;
+        if (!this.ledOnGlowSprite) {
+          const glow = attachGlowToMesh(mesh, '#2ecc71', 0.03);
+          this.ledOnGlowSprite = glow.sprite;
+          this.ledOnGlowMat = glow.material;
+        }
       } else if (name === 'LED_L' || parentName === 'LED_L' || mat.name === 'mat_LED_L') {
         this.ledLMat = std;
         std.emissive.set('#f59e0b');
         std.emissiveIntensity = 0;
+        if (!this.ledLGlowSprite) {
+          const glow = attachGlowToMesh(mesh, '#f59e0b', 0.03);
+          this.ledLGlowSprite = glow.sprite;
+          this.ledLGlowMat = glow.material;
+        }
       }
     });
 
@@ -152,6 +167,44 @@ export class SimulatorApp {
 
   isEcoMode(): boolean {
     return this.simScene.isEcoMode();
+  }
+
+  isDarkTheme(): boolean {
+    return this.simScene.isDarkTheme();
+  }
+
+  setDarkTheme(enabled: boolean): void {
+    this.simScene.setDarkTheme(enabled);
+    if (this.ready) {
+      this.componentPlacer.setDarkTheme(enabled);
+      this.updateOnboardLeds();
+    }
+  }
+
+  private updateOnboardLeds(): void {
+    const dark = this.simScene.isDarkTheme();
+    const on = Boolean(this.lastSimState?.arduinoLedOn);
+    const l = Boolean(this.lastSimState?.arduinoLedL);
+    const scale = dark ? 0.78 : 0.55;
+    const opacity = dark ? 0.85 : 0.55;
+
+    if (this.ledOnMat) {
+      this.ledOnMat.emissiveIntensity = on ? (dark ? 3.0 : 2.2) : 0;
+    }
+    if (this.ledOnGlowSprite && this.ledOnGlowMat) {
+      this.ledOnGlowSprite.visible = on;
+      this.ledOnGlowMat.opacity = on ? opacity : 0;
+      this.ledOnGlowSprite.scale.set(scale, scale, 1);
+    }
+
+    if (this.ledLMat) {
+      this.ledLMat.emissiveIntensity = l ? (dark ? 3.2 : 2.4) : 0;
+    }
+    if (this.ledLGlowSprite && this.ledLGlowMat) {
+      this.ledLGlowSprite.visible = l;
+      this.ledLGlowMat.opacity = l ? opacity : 0;
+      this.ledLGlowSprite.scale.set(scale, scale, 1);
+    }
   }
 
   setHintPins(pinIds: readonly string[]): void {
@@ -296,12 +349,7 @@ export class SimulatorApp {
 
   private applySimulationState(state: SimulationState): void {
     this.lastSimState = state;
-    if (this.ledOnMat) {
-      this.ledOnMat.emissiveIntensity = state.arduinoLedOn ? 2.2 : 0;
-    }
-    if (this.ledLMat) {
-      this.ledLMat.emissiveIntensity = state.arduinoLedL ? 2.4 : 0;
-    }
+    this.updateOnboardLeds();
 
     if (this.ready) {
       this.componentPlacer.applySimulationState(state);
@@ -893,6 +941,9 @@ export class SimulatorApp {
     this.pinLayer?.dispose();
     this.componentPlacer?.dispose();
     this.wireManager?.dispose();
+    this.ledOnGlowMat?.dispose();
+    this.ledLGlowMat?.dispose();
+    disposeSharedGlowTexture();
     this.simScene.dispose();
   }
 }
