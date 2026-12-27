@@ -2,6 +2,7 @@ import type { SimulationState } from '../physics/types';
 import type {
   ComponentPlacedEvent,
   ComponentRemovedEvent,
+  ComponentUpdatedEvent,
   WireConnectedEvent,
   WireRemovedEvent,
 } from './types';
@@ -14,6 +15,7 @@ type Listener<T> = (payload: T) => void;
  */
 export class EventBus {
   private componentPlacedListeners = new Set<Listener<ComponentPlacedEvent>>();
+  private componentUpdatedListeners = new Set<Listener<ComponentUpdatedEvent>>();
   private componentRemovedListeners = new Set<Listener<ComponentRemovedEvent>>();
   private wireConnectedListeners = new Set<Listener<WireConnectedEvent>>();
   private wireRemovedListeners = new Set<Listener<WireRemovedEvent>>();
@@ -26,6 +28,17 @@ export class EventBus {
 
   emitComponentPlaced(payload: ComponentPlacedEvent): void {
     for (const cb of this.componentPlacedListeners) {
+      cb(payload);
+    }
+  }
+
+  onComponentUpdated(cb: Listener<ComponentUpdatedEvent>): () => void {
+    this.componentUpdatedListeners.add(cb);
+    return () => this.componentUpdatedListeners.delete(cb);
+  }
+
+  emitComponentUpdated(payload: ComponentUpdatedEvent): void {
+    for (const cb of this.componentUpdatedListeners) {
       cb(payload);
     }
   }

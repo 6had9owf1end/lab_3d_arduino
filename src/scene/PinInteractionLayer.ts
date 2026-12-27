@@ -18,6 +18,7 @@ const COLOR_PEER_RAIL_NEG = new THREE.Color('#60a5fa');
 const COLOR_SNAP_VALID = new THREE.Color('#22c55e');
 const COLOR_SNAP_INVALID = new THREE.Color('#ef4444');
 const COLOR_WIRE_START = new THREE.Color('#0ea5e9');
+const COLOR_HINT_PIN = new THREE.Color('#f59e0b');
 
 const MAX_HIGHLIGHT_RINGS = 32;
 
@@ -25,6 +26,7 @@ export class PinInteractionLayer {
   readonly hitboxMesh: THREE.InstancedMesh;
   private readonly highlightRings: THREE.InstancedMesh;
   private readonly snapRings: THREE.InstancedMesh;
+  private readonly hintRings: THREE.InstancedMesh;
 
   private readonly savedBodyMats = new Map<THREE.Material, SavedMaterialState>();
   private readonly savedRailMats = new Map<THREE.Material, SavedMaterialState>();
@@ -91,12 +93,29 @@ export class PinInteractionLayer {
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    this.snapRings = new THREE.InstancedMesh(snapGeo, snapMat, 4);
+    this.snapRings = new THREE.InstancedMesh(snapGeo, snapMat, 8);
     this.snapRings.name = 'pin_snap_rings';
     this.snapRings.count = 0;
     this.snapRings.renderOrder = 14;
     this.snapRings.frustumCulled = false;
     scene.add(this.snapRings);
+
+    // Hint rings (Level-3 mission pin highlights)
+    const hintGeo = new THREE.RingGeometry(0.072, 0.128, 22);
+    hintGeo.rotateX(-Math.PI / 2);
+    const hintMat = new THREE.MeshBasicMaterial({
+      color: COLOR_HINT_PIN,
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.hintRings = new THREE.InstancedMesh(hintGeo, hintMat, MAX_HIGHLIGHT_RINGS);
+    this.hintRings.name = 'pin_hint_rings';
+    this.hintRings.count = 0;
+    this.hintRings.renderOrder = 13;
+    this.hintRings.frustumCulled = false;
+    scene.add(this.hintRings);
 
     // Collect breadboard_body and breadboard_rails meshes for X-ray mode
     breadboardRoot.traverse((obj) => {
@@ -168,7 +187,7 @@ export class PinInteractionLayer {
     let count = 0;
 
     for (const pin of pins) {
-      if (count >= 4) break;
+      if (count >= 8) break;
       this.tempPos.set(pin.worldPos.x, pin.worldPos.y + 0.018, pin.worldPos.z);
       this.tempScale.set(1.18, 1.18, 1.18);
       this.tempMatrix.compose(this.tempPos, this.tempQuat, this.tempScale);
@@ -186,6 +205,26 @@ export class PinInteractionLayer {
 
   clearSnapHighlight(): void {
     this.snapRings.count = 0;
+  }
+
+  setHintHighlight(pinIds: readonly string[]): void {
+    let count = 0;
+    for (const id of pinIds) {
+      if (count >= MAX_HIGHLIGHT_RINGS) break;
+      const pin = this.pinRegistry.getById(id);
+      if (!pin) continue;
+      this.tempPos.set(pin.worldPos.x, pin.worldPos.y + 0.022, pin.worldPos.z);
+      this.tempScale.set(1.22, 1.22, 1.22);
+      this.tempMatrix.compose(this.tempPos, this.tempQuat, this.tempScale);
+      this.hintRings.setMatrixAt(count, this.tempMatrix);
+      count++;
+    }
+    this.hintRings.count = count;
+    this.hintRings.instanceMatrix.needsUpdate = true;
+  }
+
+  clearHintHighlight(): void {
+    this.hintRings.count = 0;
   }
 
   setXRay(enabled: boolean): void {
@@ -249,5 +288,7 @@ export class PinInteractionLayer {
     (this.highlightRings.material as THREE.Material).dispose();
     this.snapRings.geometry.dispose();
     (this.snapRings.material as THREE.Material).dispose();
+    this.hintRings.geometry.dispose();
+    (this.hintRings.material as THREE.Material).dispose();
   }
 }

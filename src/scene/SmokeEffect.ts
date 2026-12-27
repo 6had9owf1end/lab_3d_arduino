@@ -132,12 +132,16 @@ export class SmokeEffect {
     return this.puffs.length > 0;
   }
 
-  dispose(): void {
+  clear(): void {
     for (const p of this.puffs) {
       this.group.remove(p.sprite);
       p.material.dispose();
     }
     this.puffs.length = 0;
+  }
+
+  dispose(): void {
+    this.clear();
     this.texture.dispose();
   }
 }

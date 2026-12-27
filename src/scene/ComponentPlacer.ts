@@ -1,14 +1,26 @@
 import * as THREE from 'three';
 import type { EventBus } from '../core/EventBus';
 import type { PinRegistry } from '../core/PinRegistry';
-import type { ComponentKind, PinRecord, PlacedComponentRecord } from '../core/types';
-import type { LedSimState, SimulationState } from '../physics/types';
+import {
+  LED_COLOR_SPECS,
+  type ComponentKind,
+  type LedColorId,
+  type PinRecord,
+  type PlacedComponentRecord,
+} from '../core/types';
+import type { LedSimState, RgbLedSimState, SimulationState } from '../physics/types';
+import {
+  clampResistance,
+  formatResistance,
+  getResistorBands,
+} from '../utils/resistorColorCode';
 import type { ComponentLegSpec, LoadedModels } from './ModelLoader';
 import type { PinInteractionLayer } from './PinInteractionLayer';
 
 interface BulbMatState {
   mat: THREE.MeshStandardMaterial;
   baseColor: THREE.Color;
+  glowColor: THREE.Color;
   baseOpacity: number;
 }
 
@@ -17,31 +29,63 @@ interface PlacedEntry {
   object3D: THREE.Group;
   materials: THREE.MeshStandardMaterial[];
   bulbMaterials: BulbMatState[];
+  bandMaterials: Map<string, THREE.MeshStandardMaterial>;
   bodyMaterials: THREE.MeshStandardMaterial[];
   origEmissive: Map<THREE.MeshStandardMaterial, { color: THREE.Color; intensity: number }>;
   ledState?: LedSimState;
+  rgbState?: RgbLedSimState;
+  buttonCap?: THREE.Object3D;
+  buttonCapRestY?: number;
+  potKnob?: THREE.Object3D;
 }
 
+const BAND_NAMES = new Set(['band_1', 'band_2', 'band_3', 'band_4']);
 const VALID_TINT = new THREE.Color('#22c55e');
 const INVALID_TINT = new THREE.Color('#ef4444');
 const SELECT_EMISSIVE = new THREE.Color('#0284c7');
-const LED_GLOW_COLOR = new THREE.Color('#ff2614');
 const LED_OVERHEAT_COLOR = new THREE.Color('#ff6a00');
 const LED_BURNED_COLOR = new THREE.Color('#1b1b1f');
-const COMPONENT_LABELS: Record<ComponentKind, string> = {
-  led: 'Светодиод (LED)',
-  resistor: 'Резистор (220 Ω)',
-};
+const BUTTON_PRESS_TRAVEL = 0.07;
+
+function applyResistorBands(
+  bandMap: Map<string, THREE.MeshStandardMaterial>,
+  ohms: number,
+): void {
+  const [c1, c2, c3, c4] = getResistorBands(ohms);
+  const pairs: Array<[string, string, number, number]> = [
+    ['band_1', c1, 0.05, 0.38],
+    ['band_2', c2, 0.05, 0.38],
+    ['band_3', c3, 0.05, 0.38],
+    ['band_4', c4, 0.85, 0.25],
+  ];
+  for (const [name, hex, metalness, roughness] of pairs) {
+    const mat = bandMap.get(name);
+    if (!mat) continue;
+    mat.color.set(hex);
+    mat.metalness = metalness;
+    mat.roughness = roughness;
+    mat.needsUpdate = true;
+  }
+}
 
 export class ComponentPlacer {
   readonly placedGroup = new THREE.Group();
 
   private activeKind: ComponentKind | null = null;
   private rotationSteps = 0; // 0..3 (× 90°)
+  private nextResistorOhms = 220;
+  private nextLedColor: LedColorId = 'red';
+
   private previewRoot: THREE.Group | null = null;
   private previewMaterials: THREE.MeshStandardMaterial[] = [];
+  private previewBandMaterials = new Map<string, THREE.MeshStandardMaterial>();
+  private previewBulbMaterials: THREE.MeshStandardMaterial[] = [];
   private previewValid = false;
-  private snappedPair: { pinA: PinRecord; pinB: PinRecord } | null = null;
+  private snappedMatch: {
+    pinsByName: Record<string, PinRecord>;
+    pinsList: PinRecord[];
+    center: THREE.Vector3;
+  } | null = null;
   private lastHoverHit = new THREE.Vector3();
   private hasHoverPoint = false;
 
@@ -73,6 +117,14 @@ export class ComponentPlacer {
     return this.selectedId;
   }
 
+  getComponentRecord(id: string): PlacedComponentRecord | undefined {
+    return this.entries.get(id)?.record;
+  }
+
+  isButton(id: string): boolean {
+    return this.entries.get(id)?.record.kind === 'button';
+  }
+
   getComponentWorldPosition(id: string): THREE.Vector3 | null {
     const entry = this.entries.get(id);
     if (!entry) return null;
@@ -81,25 +133,179 @@ export class ComponentPlacer {
     return pos;
   }
 
-  getSelectedInfo(): { id: string; kind: ComponentKind; label: string } | null {
+  getSelectedInfo(): {
+    id: string;
+    kind: ComponentKind;
+    label: string;
+    resistanceOhms?: number;
+    ledColor?: LedColorId;
+    pressed?: boolean;
+    potPosition?: number;
+    lightLevel?: number;
+  } | null {
     if (!this.selectedId) return null;
     const entry = this.entries.get(this.selectedId);
     if (!entry) return null;
+    const rec = entry.record;
+
+    let label = 'Компонент';
+    if (rec.kind === 'resistor') {
+      label = `Резистор ${formatResistance(rec.resistanceOhms ?? 220)}`;
+    } else if (rec.kind === 'led') {
+      const spec = LED_COLOR_SPECS[rec.ledColor ?? 'red'];
+      label = `${spec.label} LED`;
+    } else if (rec.kind === 'button') {
+      label = 'Кнопка (4 pin)';
+    } else if (rec.kind === 'buzzer') {
+      label = 'Пищалка (Buzzer)';
+    } else if (rec.kind === 'potentiometer') {
+      label = `Потенциометр ${Math.round((rec.potPosition ?? 0.5) * 100)}%`;
+    } else if (rec.kind === 'ldr') {
+      label = `Фоторезистор (LDR)`;
+    } else if (rec.kind === 'rgb_led') {
+      label = 'RGB LED (общий катод)';
+    }
+
     return {
-      id: entry.record.id,
-      kind: entry.record.kind,
-      label: COMPONENT_LABELS[entry.record.kind],
+      id: rec.id,
+      kind: rec.kind,
+      label,
+      resistanceOhms: rec.resistanceOhms,
+      ledColor: rec.ledColor,
+      pressed: rec.pressed,
+      potPosition: rec.potPosition,
+      lightLevel: rec.lightLevel,
     };
+  }
+
+  getNextResistorOhms(): number {
+    return this.nextResistorOhms;
+  }
+
+  setNextResistorOhms(ohms: number): void {
+    this.nextResistorOhms = clampResistance(ohms);
+    if (this.activeKind === 'resistor' && this.previewBandMaterials.size > 0) {
+      applyResistorBands(this.previewBandMaterials, this.nextResistorOhms);
+    }
+  }
+
+  getNextLedColor(): LedColorId {
+    return this.nextLedColor;
+  }
+
+  setNextLedColor(color: LedColorId): void {
+    this.nextLedColor = color;
+    if (this.activeKind === 'led' && this.previewBulbMaterials.length > 0) {
+      const spec = LED_COLOR_SPECS[color];
+      for (const mat of this.previewBulbMaterials) {
+        mat.color.set(spec.baseHex);
+        mat.needsUpdate = true;
+      }
+    }
+  }
+
+  setComponentResistance(id: string, ohms: number): boolean {
+    const entry = this.entries.get(id);
+    if (!entry || entry.record.kind !== 'resistor') return false;
+    const clamped = clampResistance(ohms);
+    entry.record.resistanceOhms = clamped;
+    applyResistorBands(entry.bandMaterials, clamped);
+    this.eventBus.emitComponentUpdated({
+      id: entry.record.id,
+      kind: 'resistor',
+      resistanceOhms: clamped,
+    });
+    return true;
+  }
+
+  setComponentLedColor(id: string, color: LedColorId): boolean {
+    const entry = this.entries.get(id);
+    if (!entry || entry.record.kind !== 'led') return false;
+    const spec = LED_COLOR_SPECS[color];
+    entry.record.ledColor = color;
+    for (const bulb of entry.bulbMaterials) {
+      bulb.baseColor.set(spec.baseHex);
+      bulb.glowColor.set(spec.glowHex);
+    }
+    this.applyLedVisual(entry, performance.now() * 0.001);
+    this.eventBus.emitComponentUpdated({
+      id: entry.record.id,
+      kind: 'led',
+      ledColor: color,
+    });
+    return true;
+  }
+
+  setButtonPressed(id: string, pressed: boolean): boolean {
+    const entry = this.entries.get(id);
+    if (!entry || entry.record.kind !== 'button') return false;
+    if (Boolean(entry.record.pressed) === pressed) return false;
+    entry.record.pressed = pressed;
+    if (entry.buttonCap && entry.buttonCapRestY !== undefined) {
+      entry.buttonCap.position.y = pressed
+        ? entry.buttonCapRestY - BUTTON_PRESS_TRAVEL
+        : entry.buttonCapRestY;
+    }
+    this.eventBus.emitComponentUpdated({
+      id: entry.record.id,
+      kind: 'button',
+      pressed,
+    });
+    return true;
+  }
+
+  setPotPosition(id: string, pos: number): boolean {
+    const entry = this.entries.get(id);
+    if (!entry || entry.record.kind !== 'potentiometer') return false;
+    const clamped = Math.min(Math.max(Number.isFinite(pos) ? pos : 0.5, 0), 1);
+    entry.record.potPosition = clamped;
+    if (entry.potKnob) {
+      entry.potKnob.rotation.y = THREE.MathUtils.degToRad(135 - clamped * 270);
+    }
+    this.eventBus.emitComponentUpdated({
+      id: entry.record.id,
+      kind: 'potentiometer',
+      potPosition: clamped,
+    });
+    return true;
+  }
+
+  setLdrLightLevel(id: string, lightLevel: number): boolean {
+    const entry = this.entries.get(id);
+    if (!entry || entry.record.kind !== 'ldr') return false;
+    const clamped = Math.min(Math.max(Number.isFinite(lightLevel) ? lightLevel : 0.5, 0), 1);
+    entry.record.lightLevel = clamped;
+    this.eventBus.emitComponentUpdated({
+      id: entry.record.id,
+      kind: 'ldr',
+      lightLevel: clamped,
+    });
+    return true;
   }
 
   private getSpec(kind: ComponentKind): {
     template: THREE.Group;
-    legs: ComponentLegSpec;
+    legsSpec: ComponentLegSpec;
   } {
-    if (kind === 'led') {
-      return { template: this.models.ledTemplate, legs: this.models.ledLegs };
+    switch (kind) {
+      case 'led':
+        return { template: this.models.ledTemplate, legsSpec: this.models.ledLegs };
+      case 'button':
+        return { template: this.models.buttonTemplate, legsSpec: this.models.buttonLegs };
+      case 'buzzer':
+        return { template: this.models.buzzerTemplate, legsSpec: this.models.buzzerLegs };
+      case 'potentiometer':
+        return {
+          template: this.models.potentiometerTemplate,
+          legsSpec: this.models.potentiometerLegs,
+        };
+      case 'ldr':
+        return { template: this.models.ldrTemplate, legsSpec: this.models.ldrLegs };
+      case 'rgb_led':
+        return { template: this.models.rgbLedTemplate, legsSpec: this.models.rgbLedLegs };
+      default:
+        return { template: this.models.resistorTemplate, legsSpec: this.models.resistorLegs };
     }
-    return { template: this.models.resistorTemplate, legs: this.models.resistorLegs };
   }
 
   setMode(kind: ComponentKind | null): void {
@@ -109,7 +315,7 @@ export class ComponentPlacer {
     this.clearPreview();
     this.activeKind = kind;
     this.rotationSteps = 0;
-    this.snappedPair = null;
+    this.snappedMatch = null;
     this.previewValid = false;
 
     if (kind === null) {
@@ -117,7 +323,6 @@ export class ComponentPlacer {
       return;
     }
 
-    // Clear selection when entering placement mode
     this.select(null);
 
     const { template } = this.getSpec(kind);
@@ -131,12 +336,21 @@ export class ComponentPlacer {
       mesh.receiveShadow = false;
       mesh.renderOrder = 8;
 
+      const isBulb =
+        kind === 'led' && (mesh.name === 'led_bulb' || mesh.parent?.name === 'led_bulb');
+
       const cloneMat = (m: THREE.Material): THREE.MeshStandardMaterial => {
         const cloned = m.clone() as THREE.MeshStandardMaterial;
         cloned.transparent = true;
         cloned.opacity = 0.58;
         cloned.depthWrite = false;
         mats.push(cloned);
+        if (kind === 'resistor' && BAND_NAMES.has(cloned.name)) {
+          this.previewBandMaterials.set(cloned.name, cloned);
+        }
+        if (isBulb) {
+          this.previewBulbMaterials.push(cloned);
+        }
         return cloned;
       };
 
@@ -144,6 +358,15 @@ export class ComponentPlacer {
         ? mesh.material.map(cloneMat)
         : cloneMat(mesh.material);
     });
+
+    if (kind === 'resistor') {
+      applyResistorBands(this.previewBandMaterials, this.nextResistorOhms);
+    } else if (kind === 'led') {
+      const spec = LED_COLOR_SPECS[this.nextLedColor];
+      for (const mat of this.previewBulbMaterials) {
+        mat.color.set(spec.baseHex);
+      }
+    }
 
     this.previewRoot = clone;
     this.previewMaterials = mats;
@@ -170,7 +393,7 @@ export class ComponentPlacer {
     const hit = new THREE.Vector3();
     if (!raycaster.ray.intersectPlane(this.snapPlane, hit)) {
       this.previewRoot.visible = false;
-      this.snappedPair = null;
+      this.snappedMatch = null;
       this.previewValid = false;
       this.pinLayer.clearSnapHighlight();
       return { snapped: false, valid: false };
@@ -190,70 +413,97 @@ export class ComponentPlacer {
       return { snapped: false, valid: false };
     }
 
-    const { legs } = this.getSpec(this.activeKind);
+    const { legsSpec } = this.getSpec(this.activeKind);
     const rotY = this.rotationSteps * (Math.PI / 2);
-
-    const legAWorldOffset = legs.legALocal.clone().applyAxisAngle(this.yAxis, rotY);
-    const legBWorldOffset = legs.legBLocal.clone().applyAxisAngle(this.yAxis, rotY);
-    const span = legBWorldOffset.clone().sub(legAWorldOffset);
-
+    const rotated = legsSpec.legs.map((l) => ({
+      name: l.name,
+      offset: l.localPos.clone().applyAxisAngle(this.yAxis, rotY),
+    }));
+    const anchor = rotated[0];
     const breadboardPins = this.pinRegistry.getBreadboardPins();
-    const probeB = new THREE.Vector3();
-    const mid = new THREE.Vector3();
+    const probe = new THREE.Vector3();
+    const candidateCenter = new THREE.Vector3();
 
-    let bestPair: { pinA: PinRecord; pinB: PinRecord; mid: THREE.Vector3 } | null = null;
-    let bestDistSq = 1.4 * 1.4; // generous snap radius around breadboard
+    let best: {
+      pinsByName: Record<string, PinRecord>;
+      pinsList: PinRecord[];
+      center: THREE.Vector3;
+    } | null = null;
+    let bestDistSq = 1.6 * 1.6;
 
-    for (const pinA of breadboardPins) {
-      probeB.set(
-        pinA.worldPos.x + span.x,
-        pinA.worldPos.y,
-        pinA.worldPos.z + span.z,
+    for (const pin0 of breadboardPins) {
+      candidateCenter.set(
+        pin0.worldPos.x - anchor.offset.x,
+        pin0.worldPos.y,
+        pin0.worldPos.z - anchor.offset.z,
       );
-      const pinB = this.pinRegistry.findBreadboardPinNear(probeB, 0.045);
-      if (!pinB || pinB.id === pinA.id) continue;
-
-      mid.set(
-        (pinA.worldPos.x + pinB.worldPos.x) * 0.5,
-        (pinA.worldPos.y + pinB.worldPos.y) * 0.5,
-        (pinA.worldPos.z + pinB.worldPos.z) * 0.5,
-      );
-      const dx = mid.x - cursorWorld.x;
-      const dz = mid.z - cursorWorld.z;
+      const dx = candidateCenter.x - cursorWorld.x;
+      const dz = candidateCenter.z - cursorWorld.z;
       const dSq = dx * dx + dz * dz;
-      if (dSq < bestDistSq) {
-        bestDistSq = dSq;
-        bestPair = { pinA, pinB, mid: mid.clone() };
+      if (dSq >= bestDistSq) continue;
+
+      const pinsByName: Record<string, PinRecord> = { [anchor.name]: pin0 };
+      const pinsList: PinRecord[] = [pin0];
+      const usedIds = new Set<string>([pin0.id]);
+      let allMatched = true;
+
+      for (let i = 1; i < rotated.length; i++) {
+        const leg = rotated[i];
+        probe.set(
+          candidateCenter.x + leg.offset.x,
+          pin0.worldPos.y,
+          candidateCenter.z + leg.offset.z,
+        );
+        const found = this.pinRegistry.findBreadboardPinNear(probe, 0.045);
+        if (!found || usedIds.has(found.id)) {
+          allMatched = false;
+          break;
+        }
+        usedIds.add(found.id);
+        pinsByName[leg.name] = found;
+        pinsList.push(found);
       }
+
+      if (!allMatched) continue;
+      bestDistSq = dSq;
+      best = {
+        pinsByName,
+        pinsList,
+        center: candidateCenter.clone(),
+      };
     }
 
     this.previewRoot.visible = true;
     this.previewRoot.rotation.set(0, rotY, 0);
 
-    if (bestPair) {
-      this.snappedPair = { pinA: bestPair.pinA, pinB: bestPair.pinB };
-      this.previewValid = !bestPair.pinA.occupied && !bestPair.pinB.occupied;
-      this.previewRoot.position.copy(bestPair.mid);
-      this.pinLayer.setSnapHighlight([bestPair.pinA, bestPair.pinB], this.previewValid);
+    if (best) {
+      this.snappedMatch = best;
+      this.previewValid = best.pinsList.every((p) => !p.occupied);
+      this.previewRoot.position.copy(best.center);
+      this.pinLayer.setSnapHighlight(best.pinsList, this.previewValid);
       this.tintPreview(this.previewValid);
 
-      const labelA =
-        this.activeKind === 'led'
-          ? `+${bestPair.pinA.displayName}`
-          : bestPair.pinA.displayName;
-      const labelB =
-        this.activeKind === 'led'
-          ? `−${bestPair.pinB.displayName}`
-          : bestPair.pinB.displayName;
+      let pinNames: string;
+      if (this.activeKind === 'led') {
+        const a = best.pinsByName.leg_anode;
+        const c = best.pinsByName.leg_cathode;
+        pinNames = `+${a.displayName} ↔ −${c.displayName}`;
+      } else if (this.activeKind === 'buzzer') {
+        pinNames = `+${best.pinsByName.leg_pos.displayName} ↔ −${best.pinsByName.leg_neg.displayName}`;
+      } else if (this.activeKind === 'button' || this.activeKind === 'rgb_led' || this.activeKind === 'potentiometer') {
+        pinNames = best.pinsList.map((p) => p.displayName).join(' · ');
+      } else {
+        pinNames = `${best.pinsList[0].displayName} ↔ ${best.pinsList[1].displayName}`;
+      }
 
       return {
         snapped: true,
         valid: this.previewValid,
-        pinNames: `${labelA} ↔ ${labelB}`,
+        pinNames,
       };
     }
 
-    this.snappedPair = null;
+    this.snappedMatch = null;
     this.previewValid = false;
     this.previewRoot.position.set(cursorWorld.x, this.pinRegistry.getBreadboardTopY(), cursorWorld.z);
     this.pinLayer.clearSnapHighlight();
@@ -266,62 +516,135 @@ export class ComponentPlacer {
     for (const mat of this.previewMaterials) {
       if (mat.emissive) {
         mat.emissive.copy(tint);
-        mat.emissiveIntensity = valid ? 0.45 : 0.7;
+        mat.emissiveIntensity = valid ? 0.35 : 0.7;
       }
       mat.opacity = valid ? 0.65 : 0.45;
     }
   }
 
   tryPlace(): boolean {
-    if (!this.activeKind || !this.previewValid || !this.snappedPair) {
+    if (!this.activeKind || !this.previewValid || !this.snappedMatch) {
       return false;
     }
+    const ok = this.placeAtPins(
+      this.activeKind,
+      this.snappedMatch.pinsByName,
+      this.snappedMatch.center,
+      this.rotationSteps * 90,
+    );
+    if (ok && this.hasHoverPoint) {
+      this.applySnapAtPoint(this.lastHoverHit);
+    }
+    return ok;
+  }
 
-    const kind = this.activeKind;
-    const { template, legs } = this.getSpec(kind);
-    const { pinA, pinB } = this.snappedPair;
-    const rotDeg = this.rotationSteps * 90;
-    const rotY = this.rotationSteps * (Math.PI / 2);
-
-    const id = `${kind}_${this.nextId++}`;
-    const obj = template.clone(true);
-    obj.name = id;
-
-    const mid = new THREE.Vector3(
+  placePreset(
+    kind: ComponentKind,
+    pinAId: string,
+    pinBId: string,
+    rotationDeg = 0,
+    resistanceOhms?: number,
+    ledColor?: LedColorId,
+  ): boolean {
+    const pinA = this.pinRegistry.getById(pinAId);
+    const pinB = this.pinRegistry.getById(pinBId);
+    if (!pinA || !pinB || pinA.occupied || pinB.occupied) {
+      return false;
+    }
+    const { legsSpec } = this.getSpec(kind);
+    const pinsByName: Record<string, PinRecord> = {
+      [legsSpec.legs[0].name]: pinA,
+      [legsSpec.legs[1].name]: pinB,
+    };
+    const center = new THREE.Vector3(
       (pinA.worldPos.x + pinB.worldPos.x) * 0.5,
       (pinA.worldPos.y + pinB.worldPos.y) * 0.5,
       (pinA.worldPos.z + pinB.worldPos.z) * 0.5,
     );
-    obj.position.copy(mid);
+    return this.placeAtPins(kind, pinsByName, center, rotationDeg, resistanceOhms, ledColor);
+  }
+
+  private placeAtPins(
+    kind: ComponentKind,
+    pinsByName: Record<string, PinRecord>,
+    center: THREE.Vector3,
+    rotDeg: number,
+    presetResistanceOhms?: number,
+    presetLedColor?: LedColorId,
+  ): boolean {
+    const { template } = this.getSpec(kind);
+    const rotY = (rotDeg * Math.PI) / 180;
+    const resistanceOhms =
+      kind === 'resistor'
+        ? clampResistance(presetResistanceOhms ?? this.nextResistorOhms)
+        : undefined;
+    const ledColor = kind === 'led' ? (presetLedColor ?? this.nextLedColor) : undefined;
+    const pressed = kind === 'button' ? false : undefined;
+    const potPosition = kind === 'potentiometer' ? 0.5 : undefined;
+    const lightLevel = kind === 'ldr' ? 0.5 : undefined;
+
+    const id = `${kind}_${this.nextId++}`;
+    const obj = template.clone(true);
+    obj.name = id;
+    obj.position.copy(center);
     obj.rotation.set(0, rotY, 0);
 
     const materials: THREE.MeshStandardMaterial[] = [];
     const bulbMaterials: BulbMatState[] = [];
+    const bandMaterials = new Map<string, THREE.MeshStandardMaterial>();
     const bodyMaterials: THREE.MeshStandardMaterial[] = [];
     const origEmissive = new Map<
       THREE.MeshStandardMaterial,
       { color: THREE.Color; intensity: number }
     >();
+    let buttonCap: THREE.Object3D | undefined;
+    let buttonCapRestY: number | undefined;
+    let potKnob: THREE.Object3D | undefined;
+
+    const ledSpec = ledColor ? LED_COLOR_SPECS[ledColor] : undefined;
 
     obj.traverse((child) => {
       child.userData.componentId = id;
+      if (kind === 'button' && child.name === 'button_cap') {
+        buttonCap = child;
+        buttonCapRestY = child.position.y;
+      } else if (kind === 'potentiometer' && child.name === 'pot_knob') {
+        potKnob = child;
+        child.rotation.y = THREE.MathUtils.degToRad(135 - (potPosition ?? 0.5) * 270);
+      }
+
       const mesh = child as THREE.Mesh;
       if (!mesh.isMesh) return;
 
       const isBulb =
         kind === 'led' && (mesh.name === 'led_bulb' || mesh.parent?.name === 'led_bulb');
+      const isRgbBulb =
+        kind === 'rgb_led' && (mesh.name === 'rgb_bulb' || mesh.parent?.name === 'rgb_bulb');
 
       const cloneMat = (m: THREE.Material): THREE.MeshStandardMaterial => {
         const cloned = m.clone() as THREE.MeshStandardMaterial;
         materials.push(cloned);
-        if (isBulb) {
+        if (isBulb && ledSpec) {
+          cloned.color.set(ledSpec.baseHex);
+          cloned.emissive.set('#000000');
+          cloned.emissiveIntensity = 0;
+          bulbMaterials.push({
+            mat: cloned,
+            baseColor: new THREE.Color(ledSpec.baseHex),
+            glowColor: new THREE.Color(ledSpec.glowHex),
+            baseOpacity: cloned.opacity,
+          });
+        } else if (isRgbBulb) {
           cloned.emissive.set('#000000');
           cloned.emissiveIntensity = 0;
           bulbMaterials.push({
             mat: cloned,
             baseColor: cloned.color.clone(),
+            glowColor: new THREE.Color('#ffffff'),
             baseOpacity: cloned.opacity,
           });
+        } else if (kind === 'resistor' && BAND_NAMES.has(cloned.name)) {
+          bandMaterials.set(cloned.name, cloned);
         } else {
           bodyMaterials.push(cloned);
         }
@@ -339,18 +662,29 @@ export class ComponentPlacer {
         : cloneMat(mesh.material);
     });
 
+    if (kind === 'resistor' && resistanceOhms !== undefined) {
+      applyResistorBands(bandMaterials, resistanceOhms);
+    }
+
     this.placedGroup.add(obj);
 
-    const pinsMap: Record<string, string> = {
-      [legs.legAName]: pinA.id,
-      [legs.legBName]: pinB.id,
-    };
+    const pinsMap: Record<string, string> = {};
+    for (const [legName, pin] of Object.entries(pinsByName)) {
+      pinsMap[legName] = pin.id;
+      this.pinRegistry.occupy(pin.id, id);
+    }
+
     const record: PlacedComponentRecord = {
       id,
       kind,
       pins: pinsMap,
       rotationDeg: rotDeg,
-      position: mid.clone(),
+      position: center.clone(),
+      resistanceOhms,
+      ledColor,
+      pressed,
+      potPosition,
+      lightLevel,
     };
 
     this.entries.set(id, {
@@ -358,25 +692,47 @@ export class ComponentPlacer {
       object3D: obj,
       materials,
       bulbMaterials,
+      bandMaterials,
       bodyMaterials,
       origEmissive,
+      buttonCap,
+      buttonCapRestY,
+      potKnob,
     });
-    this.pinRegistry.occupy(pinA.id, id);
-    this.pinRegistry.occupy(pinB.id, id);
 
     this.eventBus.emitComponentPlaced({
       id,
       kind,
       pins: { ...pinsMap },
       rotationDeg: rotDeg,
+      resistanceOhms,
+      ledColor,
+      pressed,
+      potPosition,
+      lightLevel,
     });
 
-    // Refresh preview validity so just-occupied holes turn red immediately
-    if (this.hasHoverPoint) {
-      this.applySnapAtPoint(this.lastHoverHit);
-    }
-
     return true;
+  }
+
+  clearAll(): void {
+    this.setMode(null);
+    this.selectedId = null;
+    for (const entry of this.entries.values()) {
+      this.placedGroup.remove(entry.object3D);
+      for (const mat of entry.materials) {
+        mat.dispose();
+      }
+      for (const pinId of Object.values(entry.record.pins)) {
+        this.pinRegistry.release(pinId);
+      }
+      this.eventBus.emitComponentRemoved({
+        id: entry.record.id,
+        kind: entry.record.kind,
+        pins: { ...entry.record.pins },
+      });
+    }
+    this.entries.clear();
   }
 
   raycastComponent(raycaster: THREE.Raycaster): string | null {
@@ -394,13 +750,17 @@ export class ComponentPlacer {
 
   applySimulationState(state: SimulationState): boolean {
     let anyOverheat = false;
+    const nowSec = performance.now() * 0.001;
     for (const [id, entry] of this.entries.entries()) {
-      if (entry.record.kind !== 'led') continue;
-      const ledState = state.leds[id];
-      entry.ledState = ledState;
-      this.applyLedVisual(entry, performance.now() * 0.001);
-      if (ledState?.status === 'OVERHEAT') {
-        anyOverheat = true;
+      if (entry.record.kind === 'led') {
+        const ledState = state.leds[id];
+        entry.ledState = ledState;
+        this.applyLedVisual(entry, nowSec);
+        if (ledState?.status === 'OVERHEAT') anyOverheat = true;
+      } else if (entry.record.kind === 'rgb_led') {
+        const rgbState = state.rgbLeds[id];
+        entry.rgbState = rgbState;
+        if (this.applyRgbVisual(entry, nowSec)) anyOverheat = true;
       }
     }
     return anyOverheat;
@@ -409,10 +769,60 @@ export class ComponentPlacer {
   tickLedAnimations(nowSec: number): boolean {
     let anyOverheat = false;
     for (const entry of this.entries.values()) {
-      if (entry.record.kind !== 'led') continue;
-      if (entry.ledState?.status === 'OVERHEAT') {
+      if (entry.record.kind === 'led' && entry.ledState?.status === 'OVERHEAT') {
         anyOverheat = true;
         this.applyLedVisual(entry, nowSec);
+      } else if (entry.record.kind === 'rgb_led' && entry.rgbState) {
+        const ch = entry.rgbState.channels;
+        if (ch.r.status === 'OVERHEAT' || ch.g.status === 'OVERHEAT' || ch.b.status === 'OVERHEAT') {
+          anyOverheat = true;
+          this.applyRgbVisual(entry, nowSec);
+        }
+      }
+    }
+    return anyOverheat;
+  }
+
+  private applyRgbVisual(entry: PlacedEntry, nowSec: number): boolean {
+    const st = entry.rgbState;
+    if (!st) return false;
+    const { r, g, b } = st.channels;
+    const norm = (c: LedSimState) =>
+      c.status === 'BURNED' || c.status === 'OFF'
+        ? 0
+        : Math.min(Math.max(c.currentMa / 20, 0), 1);
+
+    const anyOverheat =
+      r.status === 'OVERHEAT' || g.status === 'OVERHEAT' || b.status === 'OVERHEAT';
+    const allBurned =
+      r.status === 'BURNED' && g.status === 'BURNED' && b.status === 'BURNED';
+
+    let cr = norm(r);
+    let cg = norm(g);
+    let cb = norm(b);
+    const pulse = anyOverheat ? 0.65 + 0.35 * Math.sin(nowSec * Math.PI * 16) : 1.0;
+
+    for (const bulb of entry.bulbMaterials) {
+      const m = bulb.mat;
+      if (allBurned) {
+        m.color.copy(LED_BURNED_COLOR);
+        m.opacity = 0.95;
+        m.emissive.set('#000000');
+        m.emissiveIntensity = 0;
+      } else if (cr + cg + cb > 0.01) {
+        m.color.setRGB(
+          0.35 + cr * 0.65,
+          0.35 + cg * 0.65,
+          0.35 + cb * 0.65,
+        );
+        m.opacity = 0.9;
+        m.emissive.setRGB(cr, cg, cb);
+        m.emissiveIntensity = (0.7 + Math.max(cr, cg, cb) * 1.9) * pulse;
+      } else {
+        m.color.copy(bulb.baseColor);
+        m.opacity = bulb.baseOpacity;
+        m.emissive.set('#000000');
+        m.emissiveIntensity = 0;
       }
     }
     return anyOverheat;
@@ -431,8 +841,8 @@ export class ComponentPlacer {
         const norm = Math.min(Math.max((st.currentMa - 1) / 24, 0), 1);
         m.color.copy(bulb.baseColor);
         m.opacity = 0.84 + norm * 0.12;
-        m.emissive.copy(LED_GLOW_COLOR);
-        m.emissiveIntensity = 0.28 + norm * 2.25;
+        m.emissive.copy(bulb.glowColor);
+        m.emissiveIntensity = 0.35 + norm * 2.25;
       } else if (st.status === 'OVERHEAT') {
         const pulse = 0.5 + 0.5 * Math.sin(nowSec * Math.PI * 16);
         m.color.copy(bulb.baseColor);
@@ -471,11 +881,10 @@ export class ComponentPlacer {
       return;
     }
 
-    // Highlight metal legs / resistor body without overriding LED bulb physics glow
     for (const mat of curr.bodyMaterials) {
       if (mat.emissive) {
         mat.emissive.copy(SELECT_EMISSIVE);
-        mat.emissiveIntensity = 0.5;
+        mat.emissiveIntensity = 0.48;
       }
     }
   }
@@ -523,6 +932,8 @@ export class ComponentPlacer {
       mat.dispose();
     }
     this.previewMaterials = [];
+    this.previewBandMaterials.clear();
+    this.previewBulbMaterials = [];
   }
 
   dispose(): void {

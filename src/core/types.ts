@@ -5,9 +5,37 @@ export const PITCH = 0.254;
 
 export type BoardType = 'breadboard' | 'arduino';
 export type HoleType = 'terminal' | 'power_rail' | 'arduino_pin';
-export type ComponentKind = 'led' | 'resistor';
+export type ComponentKind =
+  | 'led'
+  | 'resistor'
+  | 'button'
+  | 'buzzer'
+  | 'potentiometer'
+  | 'ldr'
+  | 'rgb_led';
+export type LedColorId = 'red' | 'yellow' | 'green';
 export type CameraPresetId = 'assembly' | 'isometric' | 'reset';
 export type WireColorId = 'red' | 'black' | 'blue' | 'green' | 'yellow';
+
+export interface LedColorSpec {
+  id: LedColorId;
+  label: string;
+  baseHex: string;
+  glowHex: string;
+  vf: number;
+}
+
+export const LED_COLORS: readonly LedColorSpec[] = [
+  { id: 'red', label: 'Красный', baseHex: '#e62020', glowHex: '#ff2614', vf: 2.0 },
+  { id: 'yellow', label: 'Жёлтый', baseHex: '#eab308', glowHex: '#facc15', vf: 2.1 },
+  { id: 'green', label: 'Зелёный', baseHex: '#16a34a', glowHex: '#22c55e', vf: 2.2 },
+];
+
+export const LED_COLOR_SPECS: Record<LedColorId, LedColorSpec> = {
+  red: LED_COLORS[0],
+  yellow: LED_COLORS[1],
+  green: LED_COLORS[2],
+};
 
 export interface WireColorSpec {
   id: WireColorId;
@@ -50,10 +78,15 @@ export interface PinRecord {
 export interface PlacedComponentRecord {
   id: string;
   kind: ComponentKind;
-  /** Maps terminal name (e.g. leg_anode / leg_1) to PinRecord.id */
+  /** Maps terminal name (e.g. leg_anode / leg_1 / leg_1a / leg_left) to PinRecord.id */
   pins: Record<string, string>;
   rotationDeg: number;
   position: THREE.Vector3;
+  resistanceOhms?: number;
+  ledColor?: LedColorId;
+  pressed?: boolean;
+  potPosition?: number;
+  lightLevel?: number;
 }
 
 export interface WireRecord {
@@ -68,6 +101,21 @@ export interface ComponentPlacedEvent {
   kind: ComponentKind;
   pins: Record<string, string>;
   rotationDeg: number;
+  resistanceOhms?: number;
+  ledColor?: LedColorId;
+  pressed?: boolean;
+  potPosition?: number;
+  lightLevel?: number;
+}
+
+export interface ComponentUpdatedEvent {
+  id: string;
+  kind: ComponentKind;
+  resistanceOhms?: number;
+  ledColor?: LedColorId;
+  pressed?: boolean;
+  potPosition?: number;
+  lightLevel?: number;
 }
 
 export interface ComponentRemovedEvent {
@@ -91,7 +139,17 @@ export interface WireRemovedEvent {
 
 export type SelectionState =
   | { type: 'none' }
-  | { type: 'component'; id: string; kind: ComponentKind; label: string }
+  | {
+      type: 'component';
+      id: string;
+      kind: ComponentKind;
+      label: string;
+      resistanceOhms?: number;
+      ledColor?: LedColorId;
+      pressed?: boolean;
+      potPosition?: number;
+      lightLevel?: number;
+    }
   | { type: 'wire'; id: string; color: WireColorId; fromName: string; toName: string };
 
 export interface TooltipState {

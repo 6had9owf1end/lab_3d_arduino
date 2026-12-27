@@ -90,8 +90,17 @@ export class SimulatorScene {
 
   private rafId: number | null = null;
   private lastFrameTime = 0;
+  private lastRenderTime = 0;
   private isUpdatingControls = false;
   private animationCallback: ((dt: number, nowSec: number) => boolean) | null = null;
+  private keyLight!: THREE.DirectionalLight;
+
+  private ecoMode = false;
+  private wasMovingPrevFrame = false;
+  private readonly movingFrameTimes: number[] = [];
+  private ecoSuggested = false;
+  private slowFrameCallback: ((avgFrameMs: number) => void) | null = null;
+
   private readonly prevCamPos = new THREE.Vector3();
   private readonly prevTarget = new THREE.Vector3();
 
@@ -172,6 +181,7 @@ export class SimulatorScene {
     keyLight.shadow.bias = -0.0004;
     keyLight.shadow.normalBias = 0.02;
     keyLight.shadow.radius = 3;
+    this.keyLight = keyLight;
     this.scene.add(keyLight);
 
     const fillLight = new THREE.DirectionalLight(0xdbeafe, 0.45);
@@ -226,13 +236,63 @@ export class SimulatorScene {
     this.animationCallback = cb;
   }
 
+  setSlowFrameCallback(cb: ((avgFrameMs: number) => void) | null): void {
+    this.slowFrameCallback = cb;
+  }
+
+  isEcoMode(): boolean {
+    return this.ecoMode;
+  }
+
+  setEcoMode(enabled: boolean): void {
+    if (this.ecoMode === enabled) return;
+    this.ecoMode = enabled;
+
+    const width = Math.max(this.container.clientWidth, 1);
+    const height = Math.max(this.container.clientHeight, 1);
+    this.renderer.setPixelRatio(
+      enabled ? 1 : Math.min(window.devicePixelRatio || 1, 1.25),
+    );
+    this.renderer.setSize(width, height);
+
+    this.renderer.shadowMap.enabled = !enabled;
+    this.keyLight.castShadow = !enabled;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = !enabled;
+
+    this.scene.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const mat of mats) {
+        mat.needsUpdate = true;
+      }
+    });
+
+    this.movingFrameTimes.length = 0;
+    this.wasMovingPrevFrame = false;
+    this.requestRender();
+  }
+
   invalidateShadows(): void {
-    this.renderer.shadowMap.needsUpdate = true;
+    if (!this.ecoMode) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
     this.requestRender();
   }
 
   private readonly onFrame = (now: number): void => {
     this.rafId = null;
+
+    // Limit continuous redraws to ~30 FPS in Eco Mode
+    if (this.ecoMode && this.lastRenderTime > 0 && now - this.lastRenderTime < 33.0) {
+      this.rafId = requestAnimationFrame(this.onFrame);
+      return;
+    }
+
+    const frameDeltaMs = this.lastRenderTime > 0 ? now - this.lastRenderTime : 0;
+    this.lastRenderTime = now;
+
     const dt = Math.min(Math.max((now - this.lastFrameTime) / 1000, 0.001), 0.05);
     this.lastFrameTime = now;
 
@@ -273,7 +333,33 @@ export class SimulatorScene {
       this.prevCamPos.distanceToSquared(this.camera.position) > 1e-7 ||
       this.prevTarget.distanceToSquared(this.controls.target) > 1e-7;
 
-    if (this.lerpActive || moved || keepAnimating) {
+    // Auto-suggest Eco Mode once if average moving frame time > 40 ms
+    if (!this.ecoMode && !this.ecoSuggested && this.wasMovingPrevFrame) {
+      if (frameDeltaMs > 0 && frameDeltaMs < 250) {
+        this.movingFrameTimes.push(frameDeltaMs);
+        if (this.movingFrameTimes.length > 12) {
+          this.movingFrameTimes.shift();
+        }
+        if (this.movingFrameTimes.length >= 12) {
+          const avg =
+            this.movingFrameTimes.reduce((acc, v) => acc + v, 0) /
+            this.movingFrameTimes.length;
+          if (avg > 40) {
+            this.ecoSuggested = true;
+            this.movingFrameTimes.length = 0;
+            this.slowFrameCallback?.(avg);
+          }
+        }
+      }
+    }
+
+    const keepRunning = this.lerpActive || moved || keepAnimating;
+    this.wasMovingPrevFrame = keepRunning;
+    if (!keepRunning) {
+      this.movingFrameTimes.length = 0;
+    }
+
+    if (keepRunning) {
       this.requestRender();
     }
   };
@@ -291,7 +377,9 @@ export class SimulatorScene {
     const height = Math.max(this.container.clientHeight, 1);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+    this.renderer.setPixelRatio(
+      this.ecoMode ? 1 : Math.min(window.devicePixelRatio || 1, 1.25),
+    );
     this.renderer.setSize(width, height);
     this.requestRender();
   }

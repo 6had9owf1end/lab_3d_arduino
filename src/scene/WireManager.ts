@@ -147,9 +147,26 @@ export class WireManager {
     }
 
     const fromPin = this.startPin;
-    const toPin = targetPin;
     const color = this.peekNextColor();
     this.colorCursor++;
+    this.cancelWire();
+    return this.createFinalWire(fromPin, targetPin, color);
+  }
+
+  connectPreset(fromPinId: string, toPinId: string, color: WireColorId): boolean {
+    const fromPin = this.pinRegistry.getById(fromPinId);
+    const toPin = this.pinRegistry.getById(toPinId);
+    if (!fromPin || !toPin || fromPin.id === toPin.id || fromPin.occupied || toPin.occupied) {
+      return false;
+    }
+    return this.createFinalWire(fromPin, toPin, color);
+  }
+
+  private createFinalWire(
+    fromPin: PinRecord,
+    toPin: PinRecord,
+    color: WireColorId,
+  ): boolean {
     const id = `wire_${this.nextId++}`;
 
     const group = new THREE.Group();
@@ -196,8 +213,6 @@ export class WireManager {
     this.pinRegistry.occupy(fromPin.id, id);
     this.pinRegistry.occupy(toPin.id, id);
 
-    this.cancelWire();
-
     this.eventBus.emitWireConnected({
       id,
       fromPinId: fromPin.id,
@@ -205,6 +220,25 @@ export class WireManager {
       color,
     });
     return true;
+  }
+
+  clearAll(): void {
+    this.cancelWire();
+    this.selectedId = null;
+    this.colorCursor = 0;
+    for (const entry of this.entries.values()) {
+      this.wiresGroup.remove(entry.group);
+      entry.tubeMesh.geometry.dispose();
+      entry.material.dispose();
+      this.pinRegistry.release(entry.record.fromPinId);
+      this.pinRegistry.release(entry.record.toPinId);
+      this.eventBus.emitWireRemoved({
+        id: entry.record.id,
+        fromPinId: entry.record.fromPinId,
+        toPinId: entry.record.toPinId,
+      });
+    }
+    this.entries.clear();
   }
 
   cancelWire(): void {

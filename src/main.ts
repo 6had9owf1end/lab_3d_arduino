@@ -1,20 +1,126 @@
+import { BuzzerAudio } from './audio/BuzzerAudio';
 import { EventBus } from './core/EventBus';
+import { MissionManager } from './missions/MissionManager';
+import type { AppMode } from './missions/types';
 import { SimulationEngine } from './physics/SimulationEngine';
 import { SimulatorApp } from './scene/SimulatorApp';
 import { HudController } from './ui/HudController';
+import { RESISTOR_PRESETS } from './utils/resistorColorCode';
 import './styles.css';
+
+const ECO_STORAGE_KEY = 'arduino3d_eco_mode';
+
+function readSavedEcoMode(): boolean {
+  try {
+    return window.localStorage.getItem(ECO_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function saveEcoMode(enabled: boolean): void {
+  try {
+    window.localStorage.setItem(ECO_STORAGE_KEY, enabled ? '1' : '0');
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 const eventBus = new EventBus();
 const simulationEngine = new SimulationEngine(eventBus);
-
-eventBus.onComponentPlaced((e) => console.info('[EventBus] onComponentPlaced', e));
-eventBus.onComponentRemoved((e) => console.info('[EventBus] onComponentRemoved', e));
-eventBus.onWireConnected((e) => console.info('[EventBus] onWireConnected', e));
-eventBus.onWireRemoved((e) => console.info('[EventBus] onWireRemoved', e));
+const missionManager = new MissionManager();
+const buzzerAudio = new BuzzerAudio();
 
 const viewport = document.getElementById('viewport')!;
-
 let app: SimulatorApp;
+let sceneReady = false;
+let currentSelectionType: 'none' | 'component' | 'wire' = 'none';
+let currentSelectedKind:
+  | 'led'
+  | 'resistor'
+  | 'button'
+  | 'buzzer'
+  | 'potentiometer'
+  | 'ldr'
+  | 'rgb_led'
+  | null = null;
+
+const refreshMissionUi = (showFeedback = false) => {
+  const mode = missionManager.getMode();
+  hud.setMode(mode);
+  if (mode !== 'mission') {
+    hud.setAllowedResistors(RESISTOR_PRESETS, true);
+    app.clearHintPins();
+    return;
+  }
+  const mission = missionManager.getCurrentMission();
+  hud.setAllowedComponents(mission.allowedComponents);
+  const allowedRes = mission.allowedResistors ?? RESISTOR_PRESETS;
+  hud.setAllowedResistors(allowedRes, false);
+  if (sceneReady && !allowedRes.includes(app.getNextResistorOhms())) {
+    app.setNextResistorOhms(allowedRes[0]);
+    hud.setActiveResistorOhms(allowedRes[0]);
+  }
+  app.cancelPlacementIfDisallowed(mission.allowedComponents);
+
+  const simState = simulationEngine.getState();
+  const snapshot = simulationEngine.getCircuitSnapshot();
+  const evaluation = missionManager.evaluateCurrent(simState, snapshot, false);
+  const hintState = missionManager.getHintState(simState, snapshot);
+  hud.renderMission(
+    missionManager.getAllMissions(),
+    missionManager.getCurrentIndex(),
+    missionManager.getCompletedIds(),
+    evaluation,
+    hintState,
+    showFeedback,
+  );
+  if (hintState.highlightPinIds.length > 0) {
+    app.setHintPins(hintState.highlightPinIds);
+  } else {
+    app.clearHintPins();
+  }
+};
+
+const loadCurrentMission = () => {
+  if (!sceneReady) return;
+  const mission = missionManager.getCurrentMission();
+  missionManager.resetHint();
+  hud.hideVictory();
+  app.loadMissionPreset(mission.preset);
+  simulationEngine.setD13High(Boolean(mission.preset?.initialD13High));
+  simulationEngine.setRunning(Boolean(mission.preset));
+  refreshMissionUi(false);
+};
+
+const switchMode = (mode: AppMode, keepBoard = false) => {
+  missionManager.setMode(mode);
+  if (mode === 'free') {
+    hud.setMode('free');
+    hud.setAllowedComponents([
+      'led',
+      'resistor',
+      'button',
+      'buzzer',
+      'potentiometer',
+      'ldr',
+      'rgb_led',
+    ]);
+    hud.setAllowedResistors(RESISTOR_PRESETS, true);
+    app.clearHintPins();
+    if (!keepBoard) {
+      refreshMissionUi(false);
+    }
+    return;
+  }
+  loadCurrentMission();
+};
+
+const applyEcoMode = (enabled: boolean) => {
+  app.setEcoMode(enabled);
+  hud.setEcoMode(enabled);
+  saveEcoMode(enabled);
+};
 
 const hud = new HudController({
   onCameraPreset: (preset) => app.setCameraPreset(preset),
@@ -25,21 +131,117 @@ const hud = new HudController({
   onToggleSimulation: () => simulationEngine.toggleRunning(),
   onToggleD13: () => simulationEngine.toggleD13(),
   onRepairBurned: () => simulationEngine.repairBurnedComponents(),
+  onToggleEcoMode: () => applyEcoMode(!app.isEcoMode()),
+  onEnableEcoMode: () => applyEcoMode(true),
+  onSetMode: (mode) => switchMode(mode, false),
+  onSelectMission: (idx) => {
+    missionManager.selectMission(idx);
+    loadCurrentMission();
+  },
+  onResetMission: () => loadCurrentMission(),
+  onRequestHint: () => {
+    const hint = missionManager.advanceHint(
+      simulationEngine.getState(),
+      simulationEngine.getCircuitSnapshot(),
+    );
+    hud.setMissionHint(hint);
+    if (hint.highlightPinIds.length > 0) {
+      app.setHintPins(hint.highlightPinIds);
+    } else {
+      app.clearHintPins();
+    }
+  },
+  onCheckMission: () => {
+    if (!simulationEngine.getState().running) {
+      simulationEngine.setRunning(true);
+    }
+    const evalRes = missionManager.evaluateCurrent(
+      simulationEngine.getState(),
+      simulationEngine.getCircuitSnapshot(),
+      true,
+    );
+    refreshMissionUi(true);
+    if (evalRes.passed) {
+      hud.showVictory(
+        missionManager.getCurrentMission(),
+        missionManager.hasNextMission(),
+      );
+    }
+  },
+  onNextMission: () => {
+    if (missionManager.nextMission()) {
+      loadCurrentMission();
+    }
+  },
+  onOpenInFreeLab: () => {
+    // Keep the exact assembled board without clearing or resetting!
+    switchMode('free', true);
+  },
+  onClearBoard: () => {
+    app.clearWorkbench();
+    simulationEngine.resetAll(false);
+    refreshMissionUi(false);
+  },
+  onResistorOhmsChange: (ohms) => {
+    if (currentSelectionType === 'component' && currentSelectedKind === 'resistor') {
+      app.setSelectedResistorOhms(ohms);
+    } else {
+      app.setNextResistorOhms(ohms);
+    }
+  },
+  onLedColorChange: (color) => {
+    if (currentSelectionType === 'component' && currentSelectedKind === 'led') {
+      app.setSelectedLedColor(color);
+    } else {
+      app.setNextLedColor(color);
+    }
+  },
+  onButtonHoldChange: (pressed) => {
+    app.setSelectedButtonPressed(pressed);
+  },
+  onToggleSound: () => {
+    const nextMuted = !buzzerAudio.isMuted();
+    buzzerAudio.setMuted(nextMuted);
+    hud.setSoundMuted(nextMuted);
+    if (!nextMuted) {
+      buzzerAudio.updateFromState(simulationEngine.getState());
+    }
+  },
+  onPotPositionChange: (pos) => app.setSelectedPotPosition(pos),
+  onLdrLightChange: (light) => app.setSelectedLdrLight(light),
 });
 
 app = new SimulatorApp(viewport, eventBus, {
   onTooltipChange: (state) => hud.setTooltip(state),
-  onSelectionChange: (state) => hud.setSelection(state),
+  onSelectionChange: (state) => {
+    currentSelectionType = state.type;
+    currentSelectedKind = state.type === 'component' ? state.kind : null;
+    hud.setSelection(state);
+  },
   onPlacementModeChange: (kind) => hud.setPlacementMode(kind),
   onDrawingWireChange: (active) => hud.setDrawingWire(active),
-  onSimulationStateChange: (state) => hud.setSimulationState(state),
+  onSimulationStateChange: (state) => {
+    buzzerAudio.updateFromState(state);
+    hud.setSimulationState(state);
+    if (sceneReady && missionManager.getMode() === 'mission') {
+      refreshMissionUi(false);
+    }
+  },
+  onSuggestEcoMode: (avgMs) => hud.showEcoSuggestion(avgMs),
 });
+
+const initialEco = readSavedEcoMode();
+hud.setEcoMode(initialEco);
 
 app
   .init()
   .then(() => {
+    sceneReady = true;
+    if (initialEco) {
+      app.setEcoMode(true);
+    }
     hud.hideLoading();
-    simulationEngine.recalculate();
+    loadCurrentMission();
   })
   .catch((err) => {
     console.error('Failed to initialize 3D simulator:', err);

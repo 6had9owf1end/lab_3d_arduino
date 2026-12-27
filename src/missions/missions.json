@@ -1,0 +1,100 @@
+[
+  {
+    "id": "mission_1",
+    "index": 1,
+    "title": "Первый маяк (5V)",
+    "description": "Подключи светодиод (LED) через резистор 220 Ω к пину 5V и GND, чтобы он безопасно светился.",
+    "objectiveType": "beacon_5v",
+    "allowedComponents": ["led", "resistor"],
+    "allowedResistors": [220, 10000],
+    "hintLevel1": "Проверь, идёт ли ток от плюса (5V) через резистор 220 Ω к длинной ножке LED (аноду), а от короткой (катода) — к GND.",
+    "hintHighlightPins": [
+      "pin_5V",
+      "pin_GND_1",
+      "hole_A5",
+      "hole_B5",
+      "hole_C5",
+      "hole_D5",
+      "hole_E5"
+    ],
+    "victoryText": "Отлично! Первый светодиод горит стабильно и безопасно (~13.3 мА) — резистор ограничил ток как надо."
+  },
+  {
+    "id": "mission_2",
+    "index": 2,
+    "title": "Управляемый сигнал (D13)",
+    "description": "Подключи LED и резистор 220 Ω к пину D13 и GND: при D13 = HIGH диод должен гореть, при D13 = LOW — гаснуть.",
+    "objectiveType": "d13_signal",
+    "allowedComponents": ["led", "resistor"],
+    "allowedResistors": [220, 330, 10000],
+    "hintLevel1": "Схема такая же, как в миссии 1, но провод питания подключи не к 5V, а к управляемому пину D13. Проверь переключателем D13: HIGH / LOW.",
+    "hintHighlightPins": [
+      "pin_D13",
+      "pin_GND_1",
+      "hole_A10",
+      "hole_B10",
+      "hole_C10",
+      "hole_D10",
+      "hole_E10"
+    ],
+    "victoryText": "Супер! Теперь ты можешь программно включать и выключать светодиод через цифровой выход D13."
+  },
+  {
+    "id": "mission_3",
+    "index": 3,
+    "title": "Доктор схем 3D",
+    "description": "На столе уже собрана сломанная схема: найди причину перегрева/сгорания светодиода, добавь резистор 220 Ω последовательно и запусти схему безопасно.",
+    "objectiveType": "doctor_fix",
+    "allowedComponents": ["resistor"],
+    "allowedResistors": [220, 330, 1000],
+    "hintLevel1": "Посмотри на провод от D13 к светодиоду: есть ли на пути ограничивающий резистор? Удали прямой провод D13 → A10 и поставь резистор 220 Ω между D13 и анодом LED.",
+    "hintHighlightPins": [
+      "pin_D13",
+      "hole_A10",
+      "hole_B10",
+      "hole_C10",
+      "hole_E10",
+      "hole_D6"
+    ],
+    "preset": {
+      "components": [
+        {
+          "kind": "led",
+          "pinA": "hole_D10",
+          "pinB": "hole_D11",
+          "rotationDeg": 0
+        }
+      ],
+      "wires": [
+        {
+          "fromPinId": "pin_D13",
+          "toPinId": "hole_A10",
+          "color": "red"
+        },
+        {
+          "fromPinId": "hole_A11",
+          "toPinId": "pin_GND_1",
+          "color": "black"
+        }
+      ],
+      "initialD13High": true
+    },
+    "victoryText": "Пациент спасён! Ты нашёл отсутствие токоограничивающего резистора и вернул ток в безопасный диапазон."
+  },
+  {
+    "id": "mission_4",
+    "index": 4,
+    "title": "Два огня",
+    "description": "Собери на макетке 2 светодиода — оба должны гореть в статусе NORMAL, и у каждого должен быть свой резистор 220 Ω.",
+    "objectiveType": "two_lights",
+    "allowedComponents": ["led", "resistor"],
+    "hintLevel1": "Проведи питание 5V и GND на верхнюю или нижнюю шину питания макетки, а затем собери две независимые ветки: каждая со своим резистором 220 Ω и светодиодом.",
+    "hintHighlightPins": [
+      "pin_5V",
+      "pin_GND_1",
+      "rail_TP_1",
+      "rail_TN_1"
+    ],
+    "victoryText": "Блестяще! Обе ветки работают параллельно со своими резисторами — яркость ровная и перегрева нет."
+  }
+]

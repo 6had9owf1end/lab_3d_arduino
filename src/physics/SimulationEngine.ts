@@ -38,11 +38,32 @@ export class SimulationEngine {
           id: e.id,
           kind: e.kind,
           pins: { ...e.pins },
+          resistanceOhms: e.resistanceOhms,
+          ledColor: e.ledColor,
+          pressed: e.pressed,
+          potPosition: e.potPosition,
+          lightLevel: e.lightLevel,
         });
+        this.recalculate();
+      }),
+      eventBus.onComponentUpdated((e) => {
+        const comp = this.components.get(e.id);
+        if (!comp) return;
+        if (e.resistanceOhms !== undefined) comp.resistanceOhms = e.resistanceOhms;
+        if (e.ledColor !== undefined) comp.ledColor = e.ledColor;
+        if (e.pressed !== undefined) comp.pressed = e.pressed;
+        if (e.potPosition !== undefined) comp.potPosition = e.potPosition;
+        if (e.lightLevel !== undefined) comp.lightLevel = e.lightLevel;
         this.recalculate();
       }),
       eventBus.onComponentRemoved((e) => {
         this.cancelBurnTimer(e.id);
+        for (const ch of ['r', 'g', 'b']) {
+          const k = `${e.id}:${ch}`;
+          this.cancelBurnTimer(k);
+          this.burnedIds.delete(k);
+          this.burnedPeakMa.delete(k);
+        }
         this.components.delete(e.id);
         this.burnedIds.delete(e.id);
         this.burnedPeakMa.delete(e.id);
@@ -72,12 +93,40 @@ export class SimulationEngine {
       arduinoLedL: false,
       leds: {},
       resistors: {},
+      buttons: {},
+      buzzers: {},
+      potentiometers: {},
+      ldrs: {},
+      rgbLeds: {},
       hasBurnedComponents: false,
     };
   }
 
   getState(): SimulationState {
     return this.lastState;
+  }
+
+  getCircuitSnapshot(): {
+    components: readonly PhysicsComponent[];
+    wires: readonly PhysicsWire[];
+    burnedIds: ReadonlySet<string>;
+  } {
+    return {
+      components: Array.from(this.components.values()),
+      wires: Array.from(this.wires.values()),
+      burnedIds: new Set(this.burnedIds),
+    };
+  }
+
+  resetAll(keepRunning = false): void {
+    this.clearAllBurnTimers();
+    this.components.clear();
+    this.wires.clear();
+    this.burnedIds.clear();
+    this.burnedPeakMa.clear();
+    this.latestBurned = undefined;
+    this.running = keepRunning;
+    this.recalculate();
   }
 
   setRunning(running: boolean): void {
@@ -137,41 +186,53 @@ export class SimulationEngine {
       burnedIds: this.burnedIds,
     });
 
-    // Manage 0.6s overcurrent burnout timers
+    // Manage 0.6s overcurrent burnout timers for single LEDs and RGB LED channels
+    const trackBurn = (
+      timerKey: string,
+      compId: string,
+      led: { status: string; currentMa: number; burnedCurrentMa?: number },
+    ) => {
+      if (led.status === 'BURNED') {
+        this.cancelBurnTimer(timerKey);
+        led.burnedCurrentMa = this.burnedPeakMa.get(timerKey);
+        return;
+      }
+      if (led.currentMa > BURN_THRESHOLD_MA) {
+        this.pendingBurnMa.set(timerKey, led.currentMa);
+        if (!this.burnTimers.has(timerKey)) {
+          const timer = setTimeout(() => {
+            this.burnTimers.delete(timerKey);
+            const peakMa = this.pendingBurnMa.get(timerKey) ?? led.currentMa;
+            this.pendingBurnMa.delete(timerKey);
+            if (!this.running || !this.components.has(compId)) return;
+
+            this.burnedIds.add(timerKey);
+            this.burnedPeakMa.set(timerKey, peakMa);
+            this.burnEventSeq++;
+            this.latestBurned = {
+              id: compId,
+              currentMa: peakMa,
+              eventSeq: this.burnEventSeq,
+            };
+            this.recalculate();
+          }, BURN_DELAY_MS);
+          this.burnTimers.set(timerKey, timer);
+        }
+      } else {
+        this.cancelBurnTimer(timerKey);
+      }
+    };
+
     if (!this.running || result.shortCircuit) {
       this.clearAllBurnTimers();
     } else {
       for (const [id, led] of Object.entries(result.leds)) {
-        if (led.status === 'BURNED') {
-          this.cancelBurnTimer(id);
-          led.burnedCurrentMa = this.burnedPeakMa.get(id);
-          continue;
-        }
-
-        if (led.currentMa > BURN_THRESHOLD_MA) {
-          this.pendingBurnMa.set(id, led.currentMa);
-          if (!this.burnTimers.has(id)) {
-            const timer = setTimeout(() => {
-              this.burnTimers.delete(id);
-              const peakMa = this.pendingBurnMa.get(id) ?? led.currentMa;
-              this.pendingBurnMa.delete(id);
-              if (!this.running || !this.components.has(id)) return;
-
-              this.burnedIds.add(id);
-              this.burnedPeakMa.set(id, peakMa);
-              this.burnEventSeq++;
-              this.latestBurned = {
-                id,
-                currentMa: peakMa,
-                eventSeq: this.burnEventSeq,
-              };
-              this.recalculate();
-            }, BURN_DELAY_MS);
-            this.burnTimers.set(id, timer);
-          }
-        } else {
-          this.cancelBurnTimer(id);
-        }
+        trackBurn(id, id, led);
+      }
+      for (const [id, rgb] of Object.entries(result.rgbLeds)) {
+        trackBurn(`${id}:r`, id, rgb.channels.r);
+        trackBurn(`${id}:g`, id, rgb.channels.g);
+        trackBurn(`${id}:b`, id, rgb.channels.b);
       }
     }
 
@@ -185,6 +246,11 @@ export class SimulationEngine {
       arduinoLedL: poweredOk && this.d13High,
       leds: result.leds,
       resistors: result.resistors,
+      buttons: result.buttons,
+      buzzers: result.buzzers,
+      potentiometers: result.potentiometers,
+      ldrs: result.ldrs,
+      rgbLeds: result.rgbLeds,
       hasBurnedComponents: this.burnedIds.size > 0,
       latestBurned: this.latestBurned,
     };

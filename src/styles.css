@@ -457,3 +457,489 @@ body,
   font-size: 12px;
   color: #e4e4e7;
 }
+
+.hud-btn-eco {
+  background: rgba(236, 253, 245, 0.92);
+  color: #065f46;
+  border-color: rgba(16, 185, 129, 0.25);
+  padding: 5px 10px;
+  font-size: 12px;
+}
+
+.hud-btn-eco:hover {
+  background: #d1fae5;
+}
+
+.hud-btn-eco.is-active {
+  background: #059669;
+  color: #ffffff;
+  border-color: #047857;
+}
+
+.sim-alert-eco {
+  background: rgba(236, 253, 245, 0.96);
+  border: 1px solid rgba(16, 185, 129, 0.42);
+  color: #065f46;
+  gap: 6px;
+}
+
+.eco-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.hud-btn-eco-accept {
+  background: #059669;
+  color: #ffffff;
+}
+
+.hud-btn-eco-accept:hover {
+  background: #047857;
+}
+
+/* Block 4 MVP: Modes, Mission Card, Victory Modal & Polarity Alert */
+.hud-mode-bar {
+  position: static;
+  padding: 4px;
+  gap: 4px;
+}
+
+.mode-btn {
+  background: transparent;
+  color: var(--text-muted);
+  padding: 5px 11px;
+  font-size: 12px;
+}
+
+.mode-btn:hover {
+  background: rgba(226, 232, 240, 0.7);
+  color: var(--text-main);
+}
+
+.mode-btn.is-active {
+  background: #0f172a;
+  color: #ffffff;
+  border-color: #0f172a;
+}
+
+.hud-btn-clear {
+  background: rgba(241, 245, 249, 0.95);
+  color: #334155;
+  border-color: rgba(148, 163, 184, 0.35);
+}
+
+.hud-btn-clear:hover {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.sim-alert-polarity {
+  background: rgba(224, 242, 254, 0.96);
+  border: 1px solid rgba(2, 132, 199, 0.42);
+  color: #075985;
+}
+
+.mission-card {
+  top: 66px;
+  left: 14px;
+  width: 296px;
+  max-height: calc(100vh - 150px);
+  overflow-y: auto;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 12px;
+}
+
+.mission-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mission-steps {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.mission-step-pill {
+  appearance: none;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  background: rgba(241, 245, 249, 0.9);
+  color: var(--text-main);
+  width: 28px;
+  height: 26px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0;
+}
+
+.mission-step-pill.is-done {
+  background: #dcfce7;
+  color: #166534;
+  border-color: rgba(22, 163, 74, 0.4);
+}
+
+.mission-step-pill.is-active {
+  background: var(--accent);
+  color: #ffffff;
+  border-color: var(--accent-hover);
+}
+
+.mission-reset-btn {
+  padding: 4px 8px;
+  font-size: 13px;
+}
+
+.mission-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-main);
+  line-height: 1.25;
+}
+
+.mission-desc {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.mission-checklist {
+  list-style: none;
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 9px;
+  background: rgba(248, 250, 252, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.mission-checklist li {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.3;
+}
+
+.mission-checklist li.is-done {
+  color: #166534;
+  font-weight: 600;
+}
+
+.mission-feedback {
+  font-size: 11.5px;
+  line-height: 1.35;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: rgba(254, 243, 199, 0.92);
+  border: 1px solid rgba(217, 119, 6, 0.35);
+  color: #92400e;
+}
+
+.mission-hint {
+  font-size: 11.5px;
+  line-height: 1.35;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: rgba(224, 242, 254, 0.9);
+  border: 1px solid rgba(2, 132, 199, 0.35);
+  color: #0c4a6e;
+}
+
+.mission-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mission-hint-btn {
+  background: #fef3c7;
+  color: #92400e;
+  border-color: rgba(217, 119, 6, 0.3);
+}
+
+.mission-hint-btn:hover {
+  background: #fde68a;
+}
+
+.mission-check-btn {
+  background: #16a34a;
+  color: #ffffff;
+  border-color: #15803d;
+}
+
+.mission-check-btn:hover {
+  background: #15803d;
+}
+
+.dock-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.victory-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgba(15, 23, 42, 0.36);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.victory-card {
+  position: relative;
+  width: 100%;
+  max-width: 420px;
+  background: #ffffff;
+  border-radius: 18px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.25);
+  padding: 24px 22px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+}
+
+.victory-close {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  appearance: none;
+  border: none;
+  background: transparent;
+  font-size: 20px;
+  color: #64748b;
+  cursor: pointer;
+}
+
+.victory-badge {
+  font-size: 13px;
+  font-weight: 700;
+  color: #166534;
+  background: #dcfce7;
+  padding: 5px 12px;
+  border-radius: 999px;
+}
+
+.victory-title {
+  font-size: 19px;
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.victory-text {
+  font-size: 13.5px;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.victory-actions {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.victory-next-btn {
+  background: #16a34a;
+  color: #ffffff;
+  padding: 10px 14px;
+  font-size: 13.5px;
+}
+
+.victory-next-btn:hover {
+  background: #15803d;
+}
+
+.victory-free-btn {
+  background: #e0f2fe;
+  color: #075985;
+  padding: 9px 14px;
+  font-size: 13px;
+}
+
+.victory-free-btn:hover {
+  background: #bae6fd;
+}
+
+/* Resistor nominal picker */
+.resistor-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.resistor-presets {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.resistor-preset-btn {
+  padding: 4px 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border-radius: 7px;
+  background: rgba(241, 245, 249, 0.95);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  color: var(--text-main);
+  cursor: pointer;
+}
+
+.resistor-preset-btn:hover {
+  background: #e2e8f0;
+}
+
+.resistor-preset-btn.is-active {
+  background: #b45309;
+  color: #ffffff;
+  border-color: #92400e;
+}
+
+.resistor-custom {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 6px;
+  border-left: 1px solid rgba(148, 163, 184, 0.4);
+}
+
+.resistor-input {
+  width: 68px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.5);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-main);
+  background: #ffffff;
+}
+
+.resistor-unit-btn {
+  padding: 4px 8px;
+  font-size: 11.5px;
+  min-width: 42px;
+}
+
+.resistor-apply-btn {
+  padding: 4px 9px;
+  font-size: 11.5px;
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.resistor-apply-btn:hover {
+  background: var(--accent-hover);
+}
+
+/* Colored LED picker & 4-pin button hold control */
+.led-color-controls {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.led-color-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border-radius: 7px;
+  background: rgba(241, 245, 249, 0.95);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  color: var(--text-main);
+  cursor: pointer;
+}
+
+.led-color-btn::before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--led-dot, #e62020);
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.2);
+}
+
+.led-color-btn.is-active {
+  background: #0f172a;
+  color: #ffffff;
+  border-color: #0f172a;
+}
+
+.hud-btn-hold {
+  background: #e0f2fe;
+  color: #075985;
+  border-color: rgba(2, 132, 199, 0.35);
+  touch-action: none;
+}
+
+.hud-btn-hold:active,
+.hud-btn-hold.is-pressed {
+  background: #0284c7;
+  color: #ffffff;
+  transform: scale(0.96);
+}
+
+/* Wave 2 controls: sound mute, pot & LDR sliders, compact dock */
+.hud-btn-sound.is-muted {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.slider-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.slider-control input[type='range'] {
+  width: 112px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.slider-label,
+.slider-readout {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.slider-readout {
+  color: var(--text-main);
+  min-width: 56px;
+  text-align: right;
+}
+
+.hud-dock {
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: calc(100vw - 24px);
+}
+
+.dock-btn {
+  padding: 7px 11px;
+  font-size: 12px;
+}

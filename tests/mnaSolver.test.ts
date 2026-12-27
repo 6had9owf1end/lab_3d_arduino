@@ -37,7 +37,7 @@ test('Normal circuit 5V -> 220Ω -> LED -> GND ≈ 13–14 mA', () => {
   assert.equal(led.reversedPolarity, false);
   assert.equal(led.selfShorted, false);
   assert.ok(led.currentMa >= 13 && led.currentMa <= 14, `Expected 13–14 mA, got ${led.currentMa}`);
-  approx(led.currentMa, ((5.0 - 1.8) / (220 + 20)) * 1000, 0.05, 'LED current');
+  approx(led.currentMa, ((5.0 - 2.0) / (220 + 10)) * 1000, 0.05, 'LED current');
   approx(res.resistors.res_1.currentMa, led.currentMa, 0.05, 'Resistor current matches LED');
 });
 
@@ -60,7 +60,7 @@ test('LED without resistor 5V -> LED -> GND > 40 mA', () => {
   const led = res.leds.led_1;
   assert.equal(led.status, 'OVERHEAT');
   assert.ok(led.currentMa > 40, `Expected >40 mA, got ${led.currentMa}`);
-  approx(led.currentMa, ((5.0 - 1.8) / 20) * 1000, 0.1, 'Unresisted LED current');
+  approx(led.currentMa, ((5.0 - 2.0) / 10) * 1000, 0.1, 'Unresisted LED current');
 });
 
 // 3. Overheat circuit: 5V -> 100Ω -> LED -> GND (25–40 mA)
@@ -163,7 +163,7 @@ test('D13 HIGH powers LED (~13.33 mA), D13 LOW turns it OFF (0 mA)', () => {
   const high = solveCircuit({ ...base, d13High: true });
   assert.equal(high.shortCircuit, false);
   assert.equal(high.leds.led_1.status, 'NORMAL');
-  approx(high.leds.led_1.currentMa, 13.33, 0.05, 'D13 HIGH current');
+  approx(high.leds.led_1.currentMa, ((5.0 - 2.0) / (220 + 10)) * 1000, 0.05, 'D13 HIGH current');
 
   const low = solveCircuit({ ...base, d13High: false });
   assert.equal(low.shortCircuit, false);

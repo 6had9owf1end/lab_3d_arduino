@@ -1,23 +1,52 @@
 import { CircuitGraph } from './CircuitGraph';
 import type {
+  ButtonSimState,
+  BuzzerSimState,
+  LdrSimState,
   LedSimState,
   LedStatus,
   MnaSolveInput,
   MnaSolveResult,
   PhysicsComponent,
+  PhysicsLedColor,
+  PotentiometerSimState,
   ResistorSimState,
+  RgbLedSimState,
 } from './types';
 
-export const LED_VF = 1.8; // V — yields ~13.33 mA for 5V -> 220 Ω -> LED -> GND
-export const LED_R_ON = 20; // Ω — small internal forward resistance
+export const LED_VF_BY_COLOR: Record<PhysicsLedColor, number> = {
+  red: 2.0,
+  yellow: 2.1,
+  green: 2.2,
+};
+export const RGB_VF: Record<'r' | 'g' | 'b', number> = {
+  r: 2.0,
+  g: 2.2,
+  b: 3.0,
+};
+export const LED_VF = LED_VF_BY_COLOR.red;
+export const LED_R_ON = 10; // Ω
 export const DEFAULT_RESISTOR_OHMS = 220; // Ω
+export const BUTTON_R_OPEN = 10_000_000; // Ω
+export const BUTTON_R_CLOSED = 0.05; // Ω
+export const BUZZER_R_ON = 100; // Ω
+export const BUZZER_ACTIVE_THRESHOLD_MA = 5.0; // mA
+export const POT_TOTAL_OHMS = 10_000; // Ω
+export const POT_MIN_LEG_OHMS = 1.0; // Ω (avoid division by zero)
+export const LDR_DARK_OHMS = 100_000; // Ω (night)
+export const LDR_BRIGHT_OHMS = 500; // Ω (bright day)
 export const SHORT_CIRCUIT_OHMS = 1.0; // Ω
 export const OVERHEAT_THRESHOLD_MA = 25.0;
 export const BURN_THRESHOLD_MA = 40.0;
 
-const G_MIN = 1e-9; // S — floating island regularization
-const G_LED_OFF = 1e-9; // S — reverse-biased / off LED conductance
-const MAX_LED_ITERATIONS = 8;
+const G_MIN = 1e-9;
+const G_OFF = 1e-9;
+const MAX_NONLINEAR_ITERS = 10;
+
+export function ldrResistanceFromLight(lightLevel: number): number {
+  const t = Math.min(Math.max(Number.isFinite(lightLevel) ? lightLevel : 0.5, 0), 1);
+  return LDR_DARK_OHMS * Math.pow(LDR_BRIGHT_OHMS / LDR_DARK_OHMS, t);
+}
 
 interface VoltageSource {
   label: string;
@@ -26,38 +55,82 @@ interface VoltageSource {
   voltage: number;
 }
 
-interface LedEndpoints {
-  comp: PhysicsComponent;
-  anodePin: string;
-  cathodePin: string;
+interface DiodeEndpoint {
+  key: string;
   anodeNet: string;
   cathodeNet: string;
+  vf: number;
+  rOn: number;
   selfShorted: boolean;
   burned: boolean;
 }
 
-interface ResistorEndpoints {
+interface ResistorEndpoint {
   comp: PhysicsComponent;
-  pinA: string;
-  pinB: string;
   netA: string;
   netB: string;
   resistanceOhms: number;
   selfShorted: boolean;
 }
 
+interface ButtonEndpoint {
+  comp: PhysicsComponent;
+  net1: string;
+  net2: string;
+  pressed: boolean;
+  resistanceOhms: number;
+  selfShorted: boolean;
+}
+
+interface BuzzerEndpoint {
+  comp: PhysicsComponent;
+  posNet: string;
+  negNet: string;
+  selfShorted: boolean;
+}
+
+interface PotEndpoint {
+  comp: PhysicsComponent;
+  leftNet: string;
+  wiperNet: string;
+  rightNet: string;
+  position: number;
+  r1Ohms: number;
+  r2Ohms: number;
+}
+
+interface LdrEndpoint {
+  comp: PhysicsComponent;
+  net1: string;
+  net2: string;
+  lightLevel: number;
+  resistanceOhms: number;
+  selfShorted: boolean;
+}
+
+interface RgbEndpoint {
+  comp: PhysicsComponent;
+  channels: {
+    r: DiodeEndpoint;
+    g: DiodeEndpoint;
+    b: DiodeEndpoint;
+  };
+}
+
 function getLedPins(comp: PhysicsComponent): [string, string] {
   const keys = Object.keys(comp.pins);
-  const anodePin = comp.pins.leg_anode ?? comp.pins.anode ?? comp.pins[keys[0]] ?? '';
-  const cathodePin = comp.pins.leg_cathode ?? comp.pins.cathode ?? comp.pins[keys[1]] ?? '';
-  return [anodePin, cathodePin];
+  return [
+    comp.pins.leg_anode ?? comp.pins.anode ?? comp.pins[keys[0]] ?? '',
+    comp.pins.leg_cathode ?? comp.pins.cathode ?? comp.pins[keys[1]] ?? '',
+  ];
 }
 
 function getResistorPins(comp: PhysicsComponent): [string, string] {
   const keys = Object.keys(comp.pins);
-  const pinA = comp.pins.leg_1 ?? comp.pins[keys[0]] ?? '';
-  const pinB = comp.pins.leg_2 ?? comp.pins[keys[1]] ?? '';
-  return [pinA, pinB];
+  return [
+    comp.pins.leg_1 ?? comp.pins[keys[0]] ?? '',
+    comp.pins.leg_2 ?? comp.pins[keys[1]] ?? '',
+  ];
 }
 
 /** Gaussian elimination with partial pivoting for dense A * x = b. */
@@ -76,10 +149,7 @@ function solveLinearSystem(A: number[][], b: number[]): number[] | null {
         pivotRow = r;
       }
     }
-
-    if (pivotAbs < 1e-12) {
-      return null;
-    }
+    if (pivotAbs < 1e-12) return null;
 
     if (pivotRow !== col) {
       const tmpRow = mat[col];
@@ -113,23 +183,30 @@ function solveLinearSystem(A: number[][], b: number[]): number[] | null {
   return x;
 }
 
+function makeZeroLed(id: string, burned: boolean, selfShorted: boolean): LedSimState {
+  return {
+    id,
+    status: burned ? 'BURNED' : 'OFF',
+    currentMa: 0,
+    voltageDrop: 0,
+    reversedPolarity: false,
+    selfShorted,
+  };
+}
+
 function buildZeroResult(
-  ledsInfo: readonly LedEndpoints[],
-  resistorsInfo: readonly ResistorEndpoints[],
+  ledsInfo: readonly DiodeEndpoint[],
+  resistorsInfo: readonly ResistorEndpoint[],
+  buttonsInfo: readonly ButtonEndpoint[],
+  buzzersInfo: readonly BuzzerEndpoint[],
+  potsInfo: readonly PotEndpoint[],
+  ldrsInfo: readonly LdrEndpoint[],
+  rgbsInfo: readonly RgbEndpoint[],
   shortCircuit: boolean,
   shortCircuitMessage?: string,
 ): MnaSolveResult {
   const leds: Record<string, LedSimState> = {};
-  for (const l of ledsInfo) {
-    leds[l.comp.id] = {
-      id: l.comp.id,
-      status: l.burned ? 'BURNED' : 'OFF',
-      currentMa: 0,
-      voltageDrop: 0,
-      reversedPolarity: false,
-      selfShorted: l.selfShorted,
-    };
-  }
+  for (const l of ledsInfo) leds[l.key] = makeZeroLed(l.key, l.burned, l.selfShorted);
 
   const resistors: Record<string, ResistorSimState> = {};
   for (const r of resistorsInfo) {
@@ -143,12 +220,74 @@ function buildZeroResult(
     };
   }
 
+  const buttons: Record<string, ButtonSimState> = {};
+  for (const b of buttonsInfo) {
+    buttons[b.comp.id] = {
+      id: b.comp.id,
+      pressed: b.pressed,
+      currentMa: 0,
+      selfShorted: b.selfShorted,
+    };
+  }
+
+  const buzzers: Record<string, BuzzerSimState> = {};
+  for (const bz of buzzersInfo) {
+    buzzers[bz.comp.id] = {
+      id: bz.comp.id,
+      active: false,
+      currentMa: 0,
+      voltageDrop: 0,
+      reversedPolarity: false,
+      selfShorted: bz.selfShorted,
+    };
+  }
+
+  const potentiometers: Record<string, PotentiometerSimState> = {};
+  for (const p of potsInfo) {
+    potentiometers[p.comp.id] = {
+      id: p.comp.id,
+      position: p.position,
+      r1Ohms: p.r1Ohms,
+      r2Ohms: p.r2Ohms,
+      wiperVoltage: 0,
+    };
+  }
+
+  const ldrs: Record<string, LdrSimState> = {};
+  for (const l of ldrsInfo) {
+    ldrs[l.comp.id] = {
+      id: l.comp.id,
+      lightLevel: l.lightLevel,
+      resistanceOhms: l.resistanceOhms,
+      currentMa: 0,
+      voltageDrop: 0,
+      selfShorted: l.selfShorted,
+    };
+  }
+
+  const rgbLeds: Record<string, RgbLedSimState> = {};
+  for (const rgb of rgbsInfo) {
+    rgbLeds[rgb.comp.id] = {
+      id: rgb.comp.id,
+      channels: {
+        r: makeZeroLed(rgb.channels.r.key, rgb.channels.r.burned, rgb.channels.r.selfShorted),
+        g: makeZeroLed(rgb.channels.g.key, rgb.channels.g.burned, rgb.channels.g.selfShorted),
+        b: makeZeroLed(rgb.channels.b.key, rgb.channels.b.burned, rgb.channels.b.selfShorted),
+      },
+    };
+  }
+
   return {
     shortCircuit,
     shortCircuitMessage,
     nodeVoltages: {},
     leds,
     resistors,
+    buttons,
+    buzzers,
+    potentiometers,
+    ldrs,
+    rgbLeds,
   };
 }
 
@@ -157,25 +296,58 @@ function buildZeroResult(
  * Pure headless TypeScript — zero Three.js imports.
  */
 export function solveCircuit(input: MnaSolveInput): MnaSolveResult {
-  const graph = CircuitGraph.build(input.wires);
+  const graph = CircuitGraph.build(input.wires, input.components);
   const gndNet = graph.find('pin_GND_1');
 
-  const ledsInfo: LedEndpoints[] = [];
-  const resistorsInfo: ResistorEndpoints[] = [];
+  const ledsInfo: DiodeEndpoint[] = [];
+  const resistorsInfo: ResistorEndpoint[] = [];
+  const buttonsInfo: ButtonEndpoint[] = [];
+  const buzzersInfo: BuzzerEndpoint[] = [];
+  const potsInfo: PotEndpoint[] = [];
+  const ldrsInfo: LdrEndpoint[] = [];
+  const rgbsInfo: RgbEndpoint[] = [];
+  const allDiodes: DiodeEndpoint[] = [];
 
   for (const comp of input.components) {
     if (comp.kind === 'led') {
       const [anodePin, cathodePin] = getLedPins(comp);
       const anodeNet = graph.find(anodePin);
       const cathodeNet = graph.find(cathodePin);
-      ledsInfo.push({
-        comp,
-        anodePin,
-        cathodePin,
+      const ep: DiodeEndpoint = {
+        key: comp.id,
         anodeNet,
         cathodeNet,
+        vf: LED_VF_BY_COLOR[comp.ledColor ?? 'red'] ?? LED_VF,
+        rOn: LED_R_ON,
         selfShorted: anodeNet === cathodeNet,
         burned: input.burnedIds.has(comp.id),
+      };
+      ledsInfo.push(ep);
+      allDiodes.push(ep);
+    } else if (comp.kind === 'rgb_led') {
+      const cathNet = graph.find(comp.pins.leg_cathode ?? '');
+      const makeCh = (ch: 'r' | 'g' | 'b', pinKey: string): DiodeEndpoint => {
+        const anodeNet = graph.find(comp.pins[pinKey] ?? '');
+        const key = `${comp.id}:${ch}`;
+        const ep: DiodeEndpoint = {
+          key,
+          anodeNet,
+          cathodeNet: cathNet,
+          vf: RGB_VF[ch],
+          rOn: LED_R_ON,
+          selfShorted: anodeNet === cathNet,
+          burned: input.burnedIds.has(key),
+        };
+        allDiodes.push(ep);
+        return ep;
+      };
+      rgbsInfo.push({
+        comp,
+        channels: {
+          r: makeCh('r', 'leg_r'),
+          g: makeCh('g', 'leg_g'),
+          b: makeCh('b', 'leg_b'),
+        },
       });
     } else if (comp.kind === 'resistor') {
       const [pinA, pinB] = getResistorPins(comp);
@@ -183,21 +355,73 @@ export function solveCircuit(input: MnaSolveInput): MnaSolveResult {
       const netB = graph.find(pinB);
       resistorsInfo.push({
         comp,
-        pinA,
-        pinB,
         netA,
         netB,
         resistanceOhms: Math.max(comp.resistanceOhms ?? DEFAULT_RESISTOR_OHMS, 1e-6),
         selfShorted: netA === netB,
       });
+    } else if (comp.kind === 'button') {
+      const net1 = graph.find(comp.pins.leg_1a ?? comp.pins.leg_1b ?? '');
+      const net2 = graph.find(comp.pins.leg_2a ?? comp.pins.leg_2b ?? '');
+      const pressed = Boolean(comp.pressed);
+      buttonsInfo.push({
+        comp,
+        net1,
+        net2,
+        pressed,
+        resistanceOhms: pressed ? BUTTON_R_CLOSED : BUTTON_R_OPEN,
+        selfShorted: net1 === net2,
+      });
+    } else if (comp.kind === 'buzzer') {
+      const posNet = graph.find(comp.pins.leg_pos ?? '');
+      const negNet = graph.find(comp.pins.leg_neg ?? '');
+      buzzersInfo.push({
+        comp,
+        posNet,
+        negNet,
+        selfShorted: posNet === negNet,
+      });
+    } else if (comp.kind === 'potentiometer') {
+      const pos = Math.min(Math.max(comp.potPosition ?? 0.5, 0), 1);
+      potsInfo.push({
+        comp,
+        leftNet: graph.find(comp.pins.leg_left ?? ''),
+        wiperNet: graph.find(comp.pins.leg_wiper ?? ''),
+        rightNet: graph.find(comp.pins.leg_right ?? ''),
+        position: pos,
+        r1Ohms: Math.max(POT_MIN_LEG_OHMS, POT_TOTAL_OHMS * pos),
+        r2Ohms: Math.max(POT_MIN_LEG_OHMS, POT_TOTAL_OHMS * (1 - pos)),
+      });
+    } else if (comp.kind === 'ldr') {
+      const net1 = graph.find(comp.pins.leg_1 ?? '');
+      const net2 = graph.find(comp.pins.leg_2 ?? '');
+      const lightLevel = Math.min(Math.max(comp.lightLevel ?? 0.5, 0), 1);
+      ldrsInfo.push({
+        comp,
+        net1,
+        net2,
+        lightLevel,
+        resistanceOhms: ldrResistanceFromLight(lightLevel),
+        selfShorted: net1 === net2,
+      });
     }
   }
 
-  if (!input.powered) {
-    return buildZeroResult(ledsInfo, resistorsInfo, false);
-  }
+  const zero = (sc: boolean, msg?: string) =>
+    buildZeroResult(
+      ledsInfo,
+      resistorsInfo,
+      buttonsInfo,
+      buzzersInfo,
+      potsInfo,
+      ldrsInfo,
+      rgbsInfo,
+      sc,
+      msg,
+    );
 
-  // Active ideal voltage sources relative to GND
+  if (!input.powered) return zero(false);
+
   const rawSources: VoltageSource[] = [
     { label: '5V', pinId: 'pin_5V', net: graph.find('pin_5V'), voltage: 5.0 },
     { label: '3V3', pinId: 'pin_3V3', net: graph.find('pin_3V3'), voltage: 3.3 },
@@ -208,7 +432,6 @@ export function solveCircuit(input: MnaSolveInput): MnaSolveResult {
       voltage: input.d13High ? 5.0 : 0.0,
     },
   ];
-
   if (input.digitalPinStates) {
     for (const [pinId, high] of Object.entries(input.digitalPinStates)) {
       if (pinId === 'pin_D13') continue;
@@ -221,73 +444,49 @@ export function solveCircuit(input: MnaSolveInput): MnaSolveResult {
     }
   }
 
-  // 1. Topological short-circuit check (direct wire/rail between incompatible voltage rails)
   const netVoltageMap = new Map<string, VoltageSource>();
   const activeSources: VoltageSource[] = [];
-
   for (const src of rawSources) {
     if (src.net === gndNet) {
       if (Math.abs(src.voltage) > 0.01) {
-        return buildZeroResult(
-          ledsInfo,
-          resistorsInfo,
-          true,
-          `Короткое замыкание: ${src.label} соединён с GND!`,
-        );
+        return zero(true, `Короткое замыкание: ${src.label} соединён с GND!`);
       }
       continue;
     }
-
     const existing = netVoltageMap.get(src.net);
     if (existing) {
       if (Math.abs(existing.voltage - src.voltage) > 0.01) {
-        return buildZeroResult(
-          ledsInfo,
-          resistorsInfo,
-          true,
-          `Короткое замыкание: ${existing.label} соединён с ${src.label}!`,
-        );
+        return zero(true, `Короткое замыкание: ${existing.label} соединён с ${src.label}!`);
       }
-      // Same net & same voltage — deduplicate
       continue;
     }
-
     netVoltageMap.set(src.net, src);
     activeSources.push(src);
   }
 
-  // 2. Assign indices 0..N-1 to all non-ground Nets
   const netToIndex = new Map<string, number>();
-  const registerNet = (net: string) => {
-    if (net !== gndNet && !netToIndex.has(net)) {
-      netToIndex.set(net, netToIndex.size);
-    }
+  const reg = (net: string) => {
+    if (net !== gndNet && !netToIndex.has(net)) netToIndex.set(net, netToIndex.size);
   };
-
-  for (const src of activeSources) registerNet(src.net);
-  for (const r of resistorsInfo) {
-    registerNet(r.netA);
-    registerNet(r.netB);
-  }
-  for (const l of ledsInfo) {
-    registerNet(l.anodeNet);
-    registerNet(l.cathodeNet);
-  }
+  for (const src of activeSources) reg(src.net);
+  for (const r of resistorsInfo) { reg(r.netA); reg(r.netB); }
+  for (const b of buttonsInfo) { reg(b.net1); reg(b.net2); }
+  for (const bz of buzzersInfo) { reg(bz.posNet); reg(bz.negNet); }
+  for (const p of potsInfo) { reg(p.leftNet); reg(p.wiperNet); reg(p.rightNet); }
+  for (const l of ldrsInfo) { reg(l.net1); reg(l.net2); }
+  for (const d of allDiodes) { reg(d.anodeNet); reg(d.cathodeNet); }
 
   const numNodes = netToIndex.size;
   const numSources = activeSources.length;
   const dim = numNodes + numSources;
+  if (dim === 0) return zero(false);
 
-  if (dim === 0) {
-    return buildZeroResult(ledsInfo, resistorsInfo, false);
-  }
+  const diodeOn = new Map<string, boolean>();
+  for (const d of allDiodes) diodeOn.set(d.key, false);
+  const buzzerOn = new Map<string, boolean>();
+  for (const bz of buzzersInfo) buzzerOn.set(bz.comp.id, false);
 
-  const conducting = new Map<string, boolean>();
-  for (const l of ledsInfo) {
-    conducting.set(l.comp.id, false);
-  }
-
-  const stampConductance = (A: number[][], i: number | undefined, j: number | undefined, g: number) => {
+  const stampG = (A: number[][], i: number | undefined, j: number | undefined, g: number) => {
     if (i !== undefined) A[i][i] += g;
     if (j !== undefined) A[j][j] += g;
     if (i !== undefined && j !== undefined) {
@@ -297,44 +496,52 @@ export function solveCircuit(input: MnaSolveInput): MnaSolveResult {
   };
 
   let solution: number[] | null = null;
+  const voltageOf = (sol: number[], net: string) =>
+    net === gndNet ? 0 : sol[netToIndex.get(net)!];
 
-  // 3. Iterative solve for piecewise-linear diode model (LED Vf + R_on)
-  for (let iter = 0; iter < MAX_LED_ITERATIONS; iter++) {
+  for (let iter = 0; iter < MAX_NONLINEAR_ITERS; iter++) {
     const A: number[][] = Array.from({ length: dim }, () => new Array<number>(dim).fill(0));
     const z: number[] = new Array<number>(dim).fill(0);
 
-    // Floating node stabilization
-    for (let i = 0; i < numNodes; i++) {
-      A[i][i] += G_MIN;
-    }
+    for (let i = 0; i < numNodes; i++) A[i][i] += G_MIN;
 
-    // Stamp resistors
     for (const r of resistorsInfo) {
-      if (r.selfShorted) continue;
-      const ia = netToIndex.get(r.netA);
-      const ib = netToIndex.get(r.netB);
-      stampConductance(A, ia, ib, 1 / r.resistanceOhms);
+      if (!r.selfShorted) stampG(A, netToIndex.get(r.netA), netToIndex.get(r.netB), 1 / r.resistanceOhms);
     }
-
-    // Stamp LEDs (Norton equivalent when conducting, tiny leakage when off/burned)
-    for (const l of ledsInfo) {
-      if (l.selfShorted || l.burned) continue;
-      const ia = netToIndex.get(l.anodeNet);
-      const ic = netToIndex.get(l.cathodeNet);
-
-      if (conducting.get(l.comp.id)) {
-        const gOn = 1 / LED_R_ON;
-        const iEq = LED_VF / LED_R_ON;
-        stampConductance(A, ia, ic, gOn);
-        // Current source I_eq pointing from cathode -> anode (so Norton pushes current out of anode)
+    for (const b of buttonsInfo) {
+      if (!b.selfShorted) stampG(A, netToIndex.get(b.net1), netToIndex.get(b.net2), 1 / b.resistanceOhms);
+    }
+    for (const p of potsInfo) {
+      if (p.leftNet !== p.wiperNet) stampG(A, netToIndex.get(p.leftNet), netToIndex.get(p.wiperNet), 1 / p.r1Ohms);
+      if (p.wiperNet !== p.rightNet) stampG(A, netToIndex.get(p.wiperNet), netToIndex.get(p.rightNet), 1 / p.r2Ohms);
+    }
+    for (const l of ldrsInfo) {
+      if (!l.selfShorted) stampG(A, netToIndex.get(l.net1), netToIndex.get(l.net2), 1 / l.resistanceOhms);
+    }
+    for (const bz of buzzersInfo) {
+      if (bz.selfShorted) continue;
+      stampG(
+        A,
+        netToIndex.get(bz.posNet),
+        netToIndex.get(bz.negNet),
+        buzzerOn.get(bz.comp.id) ? 1 / BUZZER_R_ON : G_OFF,
+      );
+    }
+    for (const d of allDiodes) {
+      if (d.selfShorted || d.burned) continue;
+      const ia = netToIndex.get(d.anodeNet);
+      const ic = netToIndex.get(d.cathodeNet);
+      if (diodeOn.get(d.key)) {
+        const gOn = 1 / d.rOn;
+        const iEq = d.vf / d.rOn;
+        stampG(A, ia, ic, gOn);
         if (ia !== undefined) z[ia] += iEq;
         if (ic !== undefined) z[ic] -= iEq;
       } else {
-        stampConductance(A, ia, ic, G_LED_OFF);
+        stampG(A, ia, ic, G_OFF);
       }
     }
 
-    // Stamp ideal voltage sources (V[net] = V_src)
     for (let k = 0; k < numSources; k++) {
       const src = activeSources[k];
       const idx = netToIndex.get(src.net)!;
@@ -345,24 +552,30 @@ export function solveCircuit(input: MnaSolveInput): MnaSolveResult {
     }
 
     solution = solveLinearSystem(A, z);
-    if (!solution) {
-      return buildZeroResult(ledsInfo, resistorsInfo, false);
-    }
+    if (!solution) return zero(false);
 
-    // Update diode conduction state
     let changed = false;
-    for (const l of ledsInfo) {
-      if (l.selfShorted || l.burned) continue;
-      const va = l.anodeNet === gndNet ? 0 : solution[netToIndex.get(l.anodeNet)!];
-      const vc = l.cathodeNet === gndNet ? 0 : solution[netToIndex.get(l.cathodeNet)!];
-      const vd = va - vc;
-      const isOn = conducting.get(l.comp.id) ?? false;
-
-      if (!isOn && vd >= LED_VF) {
-        conducting.set(l.comp.id, true);
+    for (const d of allDiodes) {
+      if (d.selfShorted || d.burned) continue;
+      const vd = voltageOf(solution, d.anodeNet) - voltageOf(solution, d.cathodeNet);
+      const isOn = diodeOn.get(d.key) ?? false;
+      if (!isOn && vd >= d.vf) {
+        diodeOn.set(d.key, true);
         changed = true;
-      } else if (isOn && (vd - LED_VF) / LED_R_ON <= 1e-6) {
-        conducting.set(l.comp.id, false);
+      } else if (isOn && (vd - d.vf) / d.rOn <= 1e-6) {
+        diodeOn.set(d.key, false);
+        changed = true;
+      }
+    }
+    for (const bz of buzzersInfo) {
+      if (bz.selfShorted) continue;
+      const vd = voltageOf(solution, bz.posNet) - voltageOf(solution, bz.negNet);
+      const isOn = buzzerOn.get(bz.comp.id) ?? false;
+      if (!isOn && vd > 0.05) {
+        buzzerOn.set(bz.comp.id, true);
+        changed = true;
+      } else if (isOn && vd < 0.0) {
+        buzzerOn.set(bz.comp.id, false);
         changed = true;
       }
     }
@@ -370,68 +583,60 @@ export function solveCircuit(input: MnaSolveInput): MnaSolveResult {
     if (!changed) break;
   }
 
-  if (!solution) {
-    return buildZeroResult(ledsInfo, resistorsInfo, false);
-  }
+  if (!solution) return zero(false);
 
-  // 4. Low-resistance branch short-circuit check (< 1 Ω effective load on active source)
   for (let k = 0; k < numSources; k++) {
     const src = activeSources[k];
     if (Math.abs(src.voltage) < 0.1) continue;
     const iSrc = Math.abs(solution[numNodes + k]);
     if (iSrc > Math.abs(src.voltage) / SHORT_CIRCUIT_OHMS) {
-      return buildZeroResult(
-        ledsInfo,
-        resistorsInfo,
-        true,
-        `Короткое замыкание на ${src.label} (ток ${(iSrc * 1000).toFixed(0)} мА, R < 1 Ω)!`,
-      );
+      return zero(true, `Короткое замыкание на ${src.label} (ток ${(iSrc * 1000).toFixed(0)} мА, R < 1 Ω)!`);
     }
   }
 
-  // 5. Collect final node voltages and component states
   const nodeVoltages: Record<string, number> = { [gndNet]: 0 };
-  for (const [net, idx] of netToIndex.entries()) {
-    nodeVoltages[net] = solution[idx];
-  }
+  for (const [net, idx] of netToIndex.entries()) nodeVoltages[net] = solution[idx];
 
-  const leds: Record<string, LedSimState> = {};
-  for (const l of ledsInfo) {
-    const va = l.anodeNet === gndNet ? 0 : solution[netToIndex.get(l.anodeNet)!];
-    const vc = l.cathodeNet === gndNet ? 0 : solution[netToIndex.get(l.cathodeNet)!];
-    const vd = va - vc;
-
-    if (l.burned) {
-      leds[l.comp.id] = {
-        id: l.comp.id,
+  const evalDiode = (d: DiodeEndpoint): LedSimState => {
+    const vd = voltageOf(solution!, d.anodeNet) - voltageOf(solution!, d.cathodeNet);
+    if (d.burned) {
+      return {
+        id: d.key,
         status: 'BURNED',
         currentMa: 0,
         voltageDrop: vd,
         reversedPolarity: false,
-        selfShorted: l.selfShorted,
+        selfShorted: d.selfShorted,
       };
-      continue;
     }
-
-    const isOn = !l.selfShorted && (conducting.get(l.comp.id) ?? false);
-    const currentMa = isOn ? Math.max(0, ((vd - LED_VF) / LED_R_ON) * 1000) : 0;
-    const reversedPolarity = !l.selfShorted && !isOn && vd < -0.5;
-
+    const isOn = !d.selfShorted && (diodeOn.get(d.key) ?? false);
+    const currentMa = isOn ? Math.max(0, ((vd - d.vf) / d.rOn) * 1000) : 0;
+    const reversedPolarity = !d.selfShorted && !isOn && vd < -0.5;
     let status: LedStatus = 'OFF';
-    if (currentMa >= OVERHEAT_THRESHOLD_MA) {
-      // >40 mA stays OVERHEAT here; SimulationEngine promotes it to BURNED after 0.6s
-      status = 'OVERHEAT';
-    } else if (currentMa >= 1.0) {
-      status = 'NORMAL';
-    }
-
-    leds[l.comp.id] = {
-      id: l.comp.id,
+    if (currentMa >= OVERHEAT_THRESHOLD_MA) status = 'OVERHEAT';
+    else if (currentMa >= 1.0) status = 'NORMAL';
+    return {
+      id: d.key,
       status,
       currentMa,
       voltageDrop: vd,
       reversedPolarity,
-      selfShorted: l.selfShorted,
+      selfShorted: d.selfShorted,
+    };
+  };
+
+  const leds: Record<string, LedSimState> = {};
+  for (const l of ledsInfo) leds[l.key] = evalDiode(l);
+
+  const rgbLeds: Record<string, RgbLedSimState> = {};
+  for (const rgb of rgbsInfo) {
+    rgbLeds[rgb.comp.id] = {
+      id: rgb.comp.id,
+      channels: {
+        r: evalDiode(rgb.channels.r),
+        g: evalDiode(rgb.channels.g),
+        b: evalDiode(rgb.channels.b),
+      },
     };
   }
 
@@ -448,9 +653,7 @@ export function solveCircuit(input: MnaSolveInput): MnaSolveResult {
       };
       continue;
     }
-    const va = r.netA === gndNet ? 0 : solution[netToIndex.get(r.netA)!];
-    const vb = r.netB === gndNet ? 0 : solution[netToIndex.get(r.netB)!];
-    const vd = Math.abs(va - vb);
+    const vd = Math.abs(voltageOf(solution, r.netA) - voltageOf(solution, r.netB));
     const currentMa = (vd / r.resistanceOhms) * 1000;
     resistors[r.comp.id] = {
       id: r.comp.id,
@@ -462,10 +665,71 @@ export function solveCircuit(input: MnaSolveInput): MnaSolveResult {
     };
   }
 
+  const buttons: Record<string, ButtonSimState> = {};
+  for (const b of buttonsInfo) {
+    if (b.selfShorted) {
+      buttons[b.comp.id] = { id: b.comp.id, pressed: b.pressed, currentMa: 0, selfShorted: true };
+      continue;
+    }
+    const vd = Math.abs(voltageOf(solution, b.net1) - voltageOf(solution, b.net2));
+    buttons[b.comp.id] = {
+      id: b.comp.id,
+      pressed: b.pressed,
+      currentMa: (vd / b.resistanceOhms) * 1000,
+      selfShorted: false,
+    };
+  }
+
+  const buzzers: Record<string, BuzzerSimState> = {};
+  for (const bz of buzzersInfo) {
+    const vd = voltageOf(solution, bz.posNet) - voltageOf(solution, bz.negNet);
+    const isOn = !bz.selfShorted && (buzzerOn.get(bz.comp.id) ?? false);
+    const currentMa = isOn ? Math.max(0, (vd / BUZZER_R_ON) * 1000) : 0;
+    buzzers[bz.comp.id] = {
+      id: bz.comp.id,
+      active: isOn && currentMa > BUZZER_ACTIVE_THRESHOLD_MA,
+      currentMa,
+      voltageDrop: vd,
+      reversedPolarity: !bz.selfShorted && !isOn && vd < -0.5,
+      selfShorted: bz.selfShorted,
+    };
+  }
+
+  const potentiometers: Record<string, PotentiometerSimState> = {};
+  for (const p of potsInfo) {
+    potentiometers[p.comp.id] = {
+      id: p.comp.id,
+      position: p.position,
+      r1Ohms: p.r1Ohms,
+      r2Ohms: p.r2Ohms,
+      wiperVoltage: voltageOf(solution, p.wiperNet),
+    };
+  }
+
+  const ldrs: Record<string, LdrSimState> = {};
+  for (const l of ldrsInfo) {
+    const vd = l.selfShorted
+      ? 0
+      : Math.abs(voltageOf(solution, l.net1) - voltageOf(solution, l.net2));
+    ldrs[l.comp.id] = {
+      id: l.comp.id,
+      lightLevel: l.lightLevel,
+      resistanceOhms: l.resistanceOhms,
+      currentMa: l.selfShorted ? 0 : (vd / l.resistanceOhms) * 1000,
+      voltageDrop: vd,
+      selfShorted: l.selfShorted,
+    };
+  }
+
   return {
     shortCircuit: false,
     nodeVoltages,
     leds,
     resistors,
+    buttons,
+    buzzers,
+    potentiometers,
+    ldrs,
+    rgbLeds,
   };
 }

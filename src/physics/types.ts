@@ -1,14 +1,30 @@
 /** Pure headless physics types — zero Three.js imports allowed in src/physics/. */
 
 export type LedStatus = 'OFF' | 'NORMAL' | 'OVERHEAT' | 'BURNED';
+export type PhysicsLedColor = 'red' | 'yellow' | 'green';
 
 export interface PhysicsComponent {
   id: string;
-  kind: 'led' | 'resistor';
-  /** Maps terminal name (e.g. leg_anode / leg_cathode or leg_1 / leg_2) to pin ID. */
+  kind:
+    | 'led'
+    | 'resistor'
+    | 'button'
+    | 'buzzer'
+    | 'potentiometer'
+    | 'ldr'
+    | 'rgb_led';
+  /** Maps terminal name (e.g. leg_anode / leg_1 / leg_1a / leg_left) to pin ID. */
   pins: Record<string, string>;
   /** Optional custom resistance in ohms for resistors (defaults to 220 Ω). */
   resistanceOhms?: number;
+  /** LED color for forward voltage Vf selection (defaults to 'red'). */
+  ledColor?: PhysicsLedColor;
+  /** Tactile button pressed state (defaults to false). */
+  pressed?: boolean;
+  /** Potentiometer wiper position 0..1 (defaults to 0.5). */
+  potPosition?: number;
+  /** Photoresistor (LDR) ambient light level 0 (night) .. 1 (bright day). */
+  lightLevel?: number;
 }
 
 export interface PhysicsWire {
@@ -36,6 +52,48 @@ export interface ResistorSimState {
   selfShorted: boolean;
 }
 
+export interface ButtonSimState {
+  id: string;
+  pressed: boolean;
+  currentMa: number;
+  selfShorted: boolean;
+}
+
+export interface BuzzerSimState {
+  id: string;
+  active: boolean;
+  currentMa: number;
+  voltageDrop: number;
+  reversedPolarity: boolean;
+  selfShorted: boolean;
+}
+
+export interface PotentiometerSimState {
+  id: string;
+  position: number;
+  r1Ohms: number;
+  r2Ohms: number;
+  wiperVoltage: number;
+}
+
+export interface LdrSimState {
+  id: string;
+  lightLevel: number;
+  resistanceOhms: number;
+  currentMa: number;
+  voltageDrop: number;
+  selfShorted: boolean;
+}
+
+export interface RgbLedSimState {
+  id: string;
+  channels: {
+    r: LedSimState;
+    g: LedSimState;
+    b: LedSimState;
+  };
+}
+
 export interface MnaSolveInput {
   powered: boolean;
   d13High: boolean;
@@ -51,6 +109,11 @@ export interface MnaSolveResult {
   nodeVoltages: Record<string, number>;
   leds: Record<string, LedSimState>;
   resistors: Record<string, ResistorSimState>;
+  buttons: Record<string, ButtonSimState>;
+  buzzers: Record<string, BuzzerSimState>;
+  potentiometers: Record<string, PotentiometerSimState>;
+  ldrs: Record<string, LdrSimState>;
+  rgbLeds: Record<string, RgbLedSimState>;
 }
 
 export interface BurnedEventInfo {
@@ -68,6 +131,11 @@ export interface SimulationState {
   arduinoLedL: boolean;
   leds: Record<string, LedSimState>;
   resistors: Record<string, ResistorSimState>;
+  buttons: Record<string, ButtonSimState>;
+  buzzers: Record<string, BuzzerSimState>;
+  potentiometers: Record<string, PotentiometerSimState>;
+  ldrs: Record<string, LdrSimState>;
+  rgbLeds: Record<string, RgbLedSimState>;
   hasBurnedComponents: boolean;
   latestBurned?: BurnedEventInfo;
 }

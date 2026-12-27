@@ -1,4 +1,4 @@
-import type { PhysicsWire } from './types';
+import type { PhysicsComponent, PhysicsWire } from './types';
 
 /**
  * Disjoint Set Union (Union-Find) graph grouping breadboard holes, Arduino pins,
@@ -91,8 +91,21 @@ export class CircuitGraph {
     this.union('pin_GND_1', 'pin_GND_3');
   }
 
-  static build(wires: readonly PhysicsWire[]): CircuitGraph {
+  static build(
+    wires: readonly PhysicsWire[],
+    components: readonly PhysicsComponent[] = [],
+  ): CircuitGraph {
     const graph = new CircuitGraph();
+    for (const comp of components) {
+      if (comp.kind === 'button') {
+        const l1a = comp.pins.leg_1a;
+        const l1b = comp.pins.leg_1b;
+        const l2a = comp.pins.leg_2a;
+        const l2b = comp.pins.leg_2b;
+        if (l1a && l1b) graph.union(l1a, l1b);
+        if (l2a && l2b) graph.union(l2a, l2b);
+      }
+    }
     for (const wire of wires) {
       graph.addWire(wire.fromPinId, wire.toPinId);
     }
