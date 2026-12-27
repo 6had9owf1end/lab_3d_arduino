@@ -24,6 +24,7 @@ export interface AppUiCallbacks {
   onTooltipChange: (state: TooltipState) => void;
   onSelectionChange: (state: SelectionState) => void;
   onPlacementModeChange: (kind: ComponentKind | null) => void;
+  onMovingChange: (active: boolean) => void;
   onDrawingWireChange: (active: boolean) => void;
   onSimulationStateChange?: (state: SimulationState) => void;
   onSuggestEcoMode?: (avgFrameMs: number) => void;
@@ -189,6 +190,7 @@ export class SimulatorApp {
     this.lastHoveredCompId = null;
     this.lastBurnEventSeq = 0;
     this.ui.onPlacementModeChange(null);
+    this.ui.onMovingChange(false);
     this.ui.onDrawingWireChange(false);
     this.ui.onTooltipChange({ visible: false, text: '', screenX: 0, screenY: 0 });
     this.syncSelectionUi();
@@ -424,6 +426,10 @@ export class SimulatorApp {
 
   togglePlacementMode(kind: ComponentKind): void {
     if (!this.ready) return;
+    if (this.componentPlacer.isMoving()) {
+      this.componentPlacer.cancelMove();
+      this.ui.onMovingChange(false);
+    }
     if (this.wireManager.isDrawing()) {
       this.wireManager.cancelWire();
       this.ui.onDrawingWireChange(false);
@@ -438,6 +444,27 @@ export class SimulatorApp {
       this.ui.onTooltipChange({ visible: false, text: '', screenX: 0, screenY: 0 });
     }
     this.simScene.requestRender();
+  }
+
+  startMoveSelected(): void {
+    if (!this.ready) return;
+    if (this.componentPlacer.isMoving() || !this.componentPlacer.getSelectedId()) return;
+    this.releasePressedButton();
+    if (this.wireManager.isDrawing()) {
+      this.wireManager.cancelWire();
+      this.ui.onDrawingWireChange(false);
+    }
+    if (this.componentPlacer.getActiveKind()) {
+      this.componentPlacer.setMode(null);
+      this.ui.onPlacementModeChange(null);
+    }
+    if (this.componentPlacer.startMoveSelected()) {
+      this.pinLayer.setHoverPin(null);
+      this.lastHoveredPinId = null;
+      this.ui.onMovingChange(true);
+      this.syncSelectionUi();
+      this.simScene.requestRender();
+    }
   }
 
   setSelectedWireColor(color: WireColorId): void {
@@ -458,6 +485,14 @@ export class SimulatorApp {
   }
 
   private cancelActiveToolOrSelection(): void {
+    if (this.componentPlacer.isMoving()) {
+      this.componentPlacer.cancelMove();
+      this.ui.onMovingChange(false);
+      this.ui.onTooltipChange({ visible: false, text: '', screenX: 0, screenY: 0 });
+      this.syncSelectionUi();
+      this.simScene.requestRender();
+      return;
+    }
     if (this.componentPlacer.getActiveKind()) {
       this.componentPlacer.setMode(null);
       this.ui.onPlacementModeChange(null);
@@ -534,6 +569,7 @@ export class SimulatorApp {
       if (ev.button !== 0) return;
       if (
         this.ready &&
+        !this.componentPlacer.isMoving() &&
         !this.componentPlacer.getActiveKind() &&
         !this.wireManager.isDrawing()
       ) {
@@ -567,7 +603,11 @@ export class SimulatorApp {
       this.ui.onTooltipChange({ visible: false, text: '', screenX: 0, screenY: 0 });
     });
     dom.addEventListener('contextmenu', (ev) => {
-      if (this.componentPlacer.getActiveKind() || this.wireManager.isDrawing()) {
+      if (
+        this.componentPlacer.isMoving() ||
+        this.componentPlacer.getActiveKind() ||
+        this.wireManager.isDrawing()
+      ) {
         ev.preventDefault();
         this.cancelActiveToolOrSelection();
       }
@@ -606,14 +646,23 @@ export class SimulatorApp {
   private processPointerMove(clientX: number, clientY: number): void {
     this.updateRaycaster(clientX, clientY);
 
-    // 1. Placement mode
-    if (this.componentPlacer.getActiveKind()) {
+    // 1. Placement / move mode
+    if (this.componentPlacer.isMoving() || this.componentPlacer.getActiveKind()) {
+      const moving = this.componentPlacer.isMoving();
       const res = this.componentPlacer.updateHover(this.raycaster);
-      this.simScene.domElement.style.cursor = res.valid ? 'copy' : 'not-allowed';
+      this.simScene.domElement.style.cursor = res.valid
+        ? moving
+          ? 'move'
+          : 'copy'
+        : 'not-allowed';
       this.ui.onTooltipChange({
         visible: res.snapped,
         text: res.pinNames ?? '',
-        subtext: res.valid ? 'Клик — установить · R — поворот' : 'Занято',
+        subtext: res.valid
+          ? moving
+            ? 'Клик — переместить · R — поворот · Esc — отмена'
+            : 'Клик — установить · R — поворот'
+          : 'Занято',
         occupied: !res.valid,
         screenX: clientX,
         screenY: clientY,
@@ -733,7 +782,18 @@ export class SimulatorApp {
 
     this.updateRaycaster(ev.clientX, ev.clientY);
 
-    // 1. Click-to-place component
+    // 1. Commit component move
+    if (this.componentPlacer.isMoving()) {
+      if (this.componentPlacer.commitMove()) {
+        this.ui.onMovingChange(false);
+        this.ui.onTooltipChange({ visible: false, text: '', screenX: 0, screenY: 0 });
+        this.syncSelectionUi();
+        this.simScene.invalidateShadows();
+      }
+      return;
+    }
+
+    // 2. Click-to-place component
     if (this.componentPlacer.getActiveKind()) {
       if (this.componentPlacer.tryPlace()) {
         this.simScene.invalidateShadows();
@@ -796,12 +856,26 @@ export class SimulatorApp {
   private handleKeyDown(ev: KeyboardEvent): void {
     if (!this.ready) return;
     const tag = (ev.target as HTMLElement | null)?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
     if (ev.code === 'KeyR') {
-      if (this.componentPlacer.getActiveKind()) {
+      if (this.componentPlacer.isMoving() || this.componentPlacer.getActiveKind()) {
         this.componentPlacer.rotate90();
         this.simScene.requestRender();
+      } else if (this.componentPlacer.getSelectedId() && !this.wireManager.isDrawing()) {
+        if (this.componentPlacer.rotateSelectedInPlace()) {
+          this.syncSelectionUi();
+          this.simScene.invalidateShadows();
+        }
+      }
+    } else if (ev.code === 'KeyM') {
+      if (
+        !this.componentPlacer.isMoving() &&
+        !this.componentPlacer.getActiveKind() &&
+        !this.wireManager.isDrawing() &&
+        this.componentPlacer.getSelectedId()
+      ) {
+        this.startMoveSelected();
       }
     } else if (ev.code === 'Escape') {
       this.cancelActiveToolOrSelection();

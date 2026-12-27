@@ -2,12 +2,29 @@ import type { EventBus } from '../core/EventBus';
 import { BURN_THRESHOLD_MA, solveCircuit } from './MnaSolver';
 import type {
   BurnedEventInfo,
+  DigitalPinMode,
   PhysicsComponent,
   PhysicsWire,
   SimulationState,
 } from './types';
 
 const BURN_DELAY_MS = 600;
+
+function createInitialPinModes(allInput = false): Record<string, DigitalPinMode> {
+  const modes: Record<string, DigitalPinMode> = {};
+  for (let i = 0; i <= 13; i++) {
+    modes[`pin_D${i}`] = i === 13 && !allInput ? 'OUTPUT' : 'INPUT';
+  }
+  return modes;
+}
+
+function createInitialDigitalStates(): Record<string, boolean> {
+  const states: Record<string, boolean> = {};
+  for (let i = 0; i <= 13; i++) {
+    states[`pin_D${i}`] = false;
+  }
+  return states;
+}
 
 /**
  * Stateful headless simulation engine listening to EventBus events, running
@@ -17,6 +34,8 @@ const BURN_DELAY_MS = 600;
 export class SimulationEngine {
   private running = false;
   private d13High = false;
+  private pinModes: Record<string, DigitalPinMode> = createInitialPinModes(false);
+  private digitalStates: Record<string, boolean> = createInitialDigitalStates();
   private readonly components = new Map<string, PhysicsComponent>();
   private readonly wires = new Map<string, PhysicsWire>();
   private readonly burnedIds = new Set<string>();
@@ -49,6 +68,7 @@ export class SimulationEngine {
       eventBus.onComponentUpdated((e) => {
         const comp = this.components.get(e.id);
         if (!comp) return;
+        if (e.pins !== undefined) comp.pins = { ...e.pins };
         if (e.resistanceOhms !== undefined) comp.resistanceOhms = e.resistanceOhms;
         if (e.ledColor !== undefined) comp.ledColor = e.ledColor;
         if (e.pressed !== undefined) comp.pressed = e.pressed;
@@ -81,13 +101,41 @@ export class SimulationEngine {
         this.wires.delete(e.id);
         this.recalculate();
       }),
+      eventBus.onDigitalPinMode((e) => {
+        if (this.pinModes[e.pinId] === e.mode) return;
+        this.pinModes[e.pinId] = e.mode;
+        this.syncD13Flag();
+        this.recalculate();
+      }),
+      eventBus.onDigitalWrite((e) => {
+        if (this.digitalStates[e.pinId] === e.high) return;
+        this.digitalStates[e.pinId] = e.high;
+        this.syncD13Flag();
+        this.recalculate();
+      }),
+      eventBus.onDigitalPinsReset((e) => {
+        this.resetDigitalPins(Boolean(e.allInput));
+        this.recalculate();
+      }),
     );
+  }
+
+  private syncD13Flag(): void {
+    this.d13High = this.pinModes.pin_D13 === 'OUTPUT' && Boolean(this.digitalStates.pin_D13);
+  }
+
+  private resetDigitalPins(allInput = false): void {
+    this.pinModes = createInitialPinModes(allInput);
+    this.digitalStates = createInitialDigitalStates();
+    this.d13High = false;
   }
 
   private createEmptyState(): SimulationState {
     return {
       running: false,
       d13High: false,
+      pinModes: { ...this.pinModes },
+      digitalStates: { ...this.digitalStates },
       shortCircuit: false,
       arduinoLedOn: false,
       arduinoLedL: false,
@@ -125,6 +173,7 @@ export class SimulationEngine {
     this.burnedIds.clear();
     this.burnedPeakMa.clear();
     this.latestBurned = undefined;
+    this.resetDigitalPins(false);
     this.running = keepRunning;
     this.recalculate();
   }
@@ -143,7 +192,13 @@ export class SimulationEngine {
   }
 
   setD13High(high: boolean): void {
-    if (this.d13High === high) return;
+    const changed =
+      this.pinModes.pin_D13 !== 'OUTPUT' ||
+      this.digitalStates.pin_D13 !== high ||
+      this.d13High !== high;
+    if (!changed) return;
+    this.pinModes.pin_D13 = 'OUTPUT';
+    this.digitalStates.pin_D13 = high;
     this.d13High = high;
     this.recalculate();
   }
@@ -181,6 +236,8 @@ export class SimulationEngine {
     const result = solveCircuit({
       powered: this.running,
       d13High: this.d13High,
+      pinModes: this.pinModes,
+      digitalStates: this.digitalStates,
       components: Array.from(this.components.values()),
       wires: Array.from(this.wires.values()),
       burnedIds: this.burnedIds,
@@ -240,6 +297,8 @@ export class SimulationEngine {
     const state: SimulationState = {
       running: this.running,
       d13High: this.d13High,
+      pinModes: { ...this.pinModes },
+      digitalStates: { ...this.digitalStates },
       shortCircuit: result.shortCircuit,
       shortCircuitMessage: result.shortCircuitMessage,
       arduinoLedOn: poweredOk,

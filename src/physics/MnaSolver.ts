@@ -425,22 +425,37 @@ export function solveCircuit(input: MnaSolveInput): MnaSolveResult {
   const rawSources: VoltageSource[] = [
     { label: '5V', pinId: 'pin_5V', net: graph.find('pin_5V'), voltage: 5.0 },
     { label: '3V3', pinId: 'pin_3V3', net: graph.find('pin_3V3'), voltage: 3.3 },
-    {
-      label: input.d13High ? 'D13 (HIGH)' : 'D13 (LOW)',
-      pinId: 'pin_D13',
-      net: graph.find('pin_D13'),
-      voltage: input.d13High ? 5.0 : 0.0,
-    },
   ];
-  if (input.digitalPinStates) {
-    for (const [pinId, high] of Object.entries(input.digitalPinStates)) {
-      if (pinId === 'pin_D13') continue;
+  if (input.pinModes) {
+    for (let i = 0; i <= 13; i++) {
+      const pinId = `pin_D${i}`;
+      if (input.pinModes[pinId] !== 'OUTPUT') continue;
+      const high = input.digitalStates?.[pinId] ?? (i === 13 ? input.d13High : false);
       rawSources.push({
-        label: `${pinId.replace(/^pin_/, '')} (${high ? 'HIGH' : 'LOW'})`,
+        label: `D${i} (${high ? 'HIGH' : 'LOW'})`,
         pinId,
         net: graph.find(pinId),
         voltage: high ? 5.0 : 0.0,
       });
+    }
+  } else {
+    rawSources.push({
+      label: input.d13High ? 'D13 (HIGH)' : 'D13 (LOW)',
+      pinId: 'pin_D13',
+      net: graph.find('pin_D13'),
+      voltage: input.d13High ? 5.0 : 0.0,
+    });
+    const extraStates = input.digitalStates ?? input.digitalPinStates;
+    if (extraStates) {
+      for (const [pinId, high] of Object.entries(extraStates)) {
+        if (pinId === 'pin_D13') continue;
+        rawSources.push({
+          label: `${pinId.replace(/^pin_/, '')} (${high ? 'HIGH' : 'LOW'})`,
+          pinId,
+          net: graph.find(pinId),
+          voltage: high ? 5.0 : 0.0,
+        });
+      }
     }
   }
 

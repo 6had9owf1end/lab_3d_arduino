@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { EventBus } from '../src/core/EventBus';
 import { solveCircuit } from '../src/physics/MnaSolver';
+import { SimulationEngine } from '../src/physics/SimulationEngine';
 
 function approx(actual: number, expected: number, tol: number, label: string): void {
   assert.ok(
@@ -189,6 +191,75 @@ test('Burned LED opens circuit (status BURNED, 0 mA)', () => {
   assert.equal(res.shortCircuit, false);
   assert.equal(res.leds.led_1.status, 'BURNED');
   assert.equal(res.leds.led_1.currentMa, 0);
+});
+
+// 9. Moving a component via EventBus.emitComponentUpdated preserves properties and recalculates MNA
+test('Moving component updates pins, preserves properties, and recalculates MNA', () => {
+  const bus = new EventBus();
+  const engine = new SimulationEngine(bus);
+  try {
+    engine.setRunning(true);
+    bus.emitWireConnected({ id: 'w1', fromPinId: 'pin_5V', toPinId: 'hole_E1', color: 'red' });
+    bus.emitWireConnected({ id: 'w2', fromPinId: 'hole_E6', toPinId: 'pin_GND_1', color: 'black' });
+
+    bus.emitComponentPlaced({
+      id: 'res_1',
+      kind: 'resistor',
+      pins: { leg_1: 'hole_A1', leg_2: 'hole_A5' },
+      rotationDeg: 0,
+      resistanceOhms: 470,
+    });
+    // Place yellow LED on disconnected holes first
+    bus.emitComponentPlaced({
+      id: 'led_1',
+      kind: 'led',
+      pins: { leg_anode: 'hole_F20', leg_cathode: 'hole_F21' },
+      rotationDeg: 0,
+      ledColor: 'yellow',
+    });
+
+    assert.equal(engine.getState().leds.led_1.status, 'OFF');
+    assert.equal(engine.getState().leds.led_1.currentMa, 0);
+
+    // Move yellow LED into live circuit without resending ledColor
+    bus.emitComponentUpdated({
+      id: 'led_1',
+      kind: 'led',
+      pins: { leg_anode: 'hole_B5', leg_cathode: 'hole_B6' },
+      rotationDeg: 90,
+    });
+
+    const expectedMa = ((5.0 - 2.1) / (470 + 10)) * 1000;
+    const liveLed = engine.getState().leds.led_1;
+    assert.equal(liveLed.status, 'NORMAL');
+    approx(liveLed.currentMa, expectedMa, 0.05, 'Moved yellow LED with 470Ω current');
+    approx(engine.getState().resistors.res_1.currentMa, expectedMa, 0.05, 'Resistor 470Ω preserved');
+
+    // Move LED back to disconnected pins -> immediately OFF
+    bus.emitComponentUpdated({
+      id: 'led_1',
+      kind: 'led',
+      pins: { leg_anode: 'hole_G20', leg_cathode: 'hole_G21' },
+      rotationDeg: 180,
+    });
+    assert.equal(engine.getState().leds.led_1.status, 'OFF');
+    assert.equal(engine.getState().leds.led_1.currentMa, 0);
+
+    // Moved component keeps the same id, so burned status remains intact
+    const burnedMoved = solveCircuit({
+      powered: true,
+      d13High: false,
+      burnedIds: new Set(['led_1']),
+      components: engine.getCircuitSnapshot().components.map((c) =>
+        c.id === 'led_1' ? { ...c, pins: { leg_anode: 'hole_B5', leg_cathode: 'hole_B6' } } : c,
+      ),
+      wires: [...engine.getCircuitSnapshot().wires],
+    });
+    assert.equal(burnedMoved.leds.led_1.status, 'BURNED');
+    assert.equal(burnedMoved.leds.led_1.currentMa, 0);
+  } finally {
+    engine.dispose();
+  }
 });
 
 console.log(`\nALL ${passed} MNA SOLVER TESTS PASSED.`);

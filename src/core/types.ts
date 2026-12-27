@@ -13,6 +13,7 @@ export type ComponentKind =
   | 'potentiometer'
   | 'ldr'
   | 'rgb_led';
+export type DigitalPinMode = 'INPUT' | 'OUTPUT';
 export type LedColorId = 'red' | 'yellow' | 'green';
 export type CameraPresetId = 'assembly' | 'isometric' | 'reset';
 export type WireColorId = 'red' | 'black' | 'blue' | 'green' | 'yellow';
@@ -111,6 +112,8 @@ export interface ComponentPlacedEvent {
 export interface ComponentUpdatedEvent {
   id: string;
   kind: ComponentKind;
+  pins?: Record<string, string>;
+  rotationDeg?: number;
   resistanceOhms?: number;
   ledColor?: LedColorId;
   pressed?: boolean;
@@ -135,6 +138,22 @@ export interface WireRemovedEvent {
   id: string;
   fromPinId: string;
   toPinId: string;
+}
+
+export interface DigitalPinModeEvent {
+  pin: number;
+  pinId: string;
+  mode: DigitalPinMode;
+}
+
+export interface DigitalWriteEvent {
+  pin: number;
+  pinId: string;
+  high: boolean;
+}
+
+export interface DigitalPinsResetEvent {
+  allInput?: boolean;
 }
 
 export type SelectionState =

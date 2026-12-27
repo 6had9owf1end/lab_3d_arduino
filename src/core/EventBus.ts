@@ -3,6 +3,9 @@ import type {
   ComponentPlacedEvent,
   ComponentRemovedEvent,
   ComponentUpdatedEvent,
+  DigitalPinModeEvent,
+  DigitalPinsResetEvent,
+  DigitalWriteEvent,
   WireConnectedEvent,
   WireRemovedEvent,
 } from './types';
@@ -19,6 +22,9 @@ export class EventBus {
   private componentRemovedListeners = new Set<Listener<ComponentRemovedEvent>>();
   private wireConnectedListeners = new Set<Listener<WireConnectedEvent>>();
   private wireRemovedListeners = new Set<Listener<WireRemovedEvent>>();
+  private digitalPinModeListeners = new Set<Listener<DigitalPinModeEvent>>();
+  private digitalWriteListeners = new Set<Listener<DigitalWriteEvent>>();
+  private digitalPinsResetListeners = new Set<Listener<DigitalPinsResetEvent>>();
   private simulationStateListeners = new Set<Listener<SimulationState>>();
 
   onComponentPlaced(cb: Listener<ComponentPlacedEvent>): () => void {
@@ -72,6 +78,39 @@ export class EventBus {
 
   emitWireRemoved(payload: WireRemovedEvent): void {
     for (const cb of this.wireRemovedListeners) {
+      cb(payload);
+    }
+  }
+
+  onDigitalPinMode(cb: Listener<DigitalPinModeEvent>): () => void {
+    this.digitalPinModeListeners.add(cb);
+    return () => this.digitalPinModeListeners.delete(cb);
+  }
+
+  emitDigitalPinMode(payload: DigitalPinModeEvent): void {
+    for (const cb of this.digitalPinModeListeners) {
+      cb(payload);
+    }
+  }
+
+  onDigitalWrite(cb: Listener<DigitalWriteEvent>): () => void {
+    this.digitalWriteListeners.add(cb);
+    return () => this.digitalWriteListeners.delete(cb);
+  }
+
+  emitDigitalWrite(payload: DigitalWriteEvent): void {
+    for (const cb of this.digitalWriteListeners) {
+      cb(payload);
+    }
+  }
+
+  onDigitalPinsReset(cb: Listener<DigitalPinsResetEvent>): () => void {
+    this.digitalPinsResetListeners.add(cb);
+    return () => this.digitalPinsResetListeners.delete(cb);
+  }
+
+  emitDigitalPinsReset(payload: DigitalPinsResetEvent): void {
+    for (const cb of this.digitalPinsResetListeners) {
       cb(payload);
     }
   }

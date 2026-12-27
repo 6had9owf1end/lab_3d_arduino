@@ -15,6 +15,7 @@ import type {
   MissionEvaluation,
   MissionHintState,
 } from '../missions/types';
+import { SKETCH_TEMPLATES } from '../physics/ArduinoRunner';
 import { ldrResistanceFromLight } from '../physics/MnaSolver';
 import type { SimulationState } from '../physics/types';
 import {
@@ -28,6 +29,7 @@ export interface HudActions {
   onXRayToggle: (enabled: boolean) => void;
   onToggleComponent: (kind: ComponentKind) => void;
   onWireColorSelect: (color: WireColorId) => void;
+  onMoveSelected: () => void;
   onDeleteSelected: () => void;
   onToggleSimulation: () => void;
   onToggleD13: () => void;
@@ -48,6 +50,8 @@ export interface HudActions {
   onToggleSound: () => void;
   onPotPositionChange: (pos: number) => void;
   onLdrLightChange: (light: number) => void;
+  onCodeRun: (source: string) => void;
+  onCodeStop: () => void;
 }
 
 export class HudController {
@@ -68,6 +72,7 @@ export class HudController {
   private readonly btnLdr: HTMLButtonElement;
   private readonly btnRgb: HTMLButtonElement;
   private readonly btnSoundToggle: HTMLButtonElement;
+  private readonly btnMove: HTMLButtonElement;
   private readonly btnDelete: HTMLButtonElement;
   private readonly btnHoldButton: HTMLButtonElement;
   private readonly potControlsEl: HTMLElement;
@@ -89,6 +94,16 @@ export class HudController {
   private readonly btnEcoToggle: HTMLButtonElement;
   private readonly btnModeMission: HTMLButtonElement;
   private readonly btnModeFree: HTMLButtonElement;
+
+  private readonly btnCodeToggle: HTMLButtonElement;
+  private readonly codeDrawerEl: HTMLElement;
+  private readonly codeStatusEl: HTMLElement;
+  private readonly codeTemplateSelectEl: HTMLSelectElement;
+  private readonly codeRunBtn: HTMLButtonElement;
+  private readonly codeStopBtn: HTMLButtonElement;
+  private readonly codeGutterEl: HTMLElement;
+  private readonly codeEditorEl: HTMLTextAreaElement;
+  private readonly codeErrorEl: HTMLElement;
 
   private readonly alertShortEl: HTMLElement;
   private readonly alertShortTitleEl: HTMLElement;
@@ -120,6 +135,7 @@ export class HudController {
   private readonly resistorPresetButtons = new Map<number, HTMLButtonElement>();
   private activeKind: ComponentKind | null = null;
   private activeLedColor: LedColorId = 'red';
+  private movingComponent = false;
   private drawingWire = false;
   private dismissedBurnSeq = 0;
   private lastSelection: SelectionState = { type: 'none' };
@@ -148,6 +164,7 @@ export class HudController {
     this.btnLdr = document.getElementById('btn-ldr') as HTMLButtonElement;
     this.btnRgb = document.getElementById('btn-rgb') as HTMLButtonElement;
     this.btnSoundToggle = document.getElementById('btn-sound-toggle') as HTMLButtonElement;
+    this.btnMove = document.getElementById('btn-move') as HTMLButtonElement;
     this.btnDelete = document.getElementById('btn-delete') as HTMLButtonElement;
     this.btnHoldButton = document.getElementById('btn-hold-button') as HTMLButtonElement;
     this.potControlsEl = document.getElementById('pot-controls')!;
@@ -170,6 +187,17 @@ export class HudController {
     this.btnEcoToggle = document.getElementById('btn-eco-toggle') as HTMLButtonElement;
     this.btnModeMission = document.getElementById('btn-mode-mission') as HTMLButtonElement;
     this.btnModeFree = document.getElementById('btn-mode-free') as HTMLButtonElement;
+
+    this.btnCodeToggle = document.getElementById('btn-code-toggle') as HTMLButtonElement;
+    this.codeDrawerEl = document.getElementById('code-drawer')!;
+    this.codeStatusEl = document.getElementById('code-status')!;
+    this.codeTemplateSelectEl = document.getElementById('code-template-select') as HTMLSelectElement;
+    this.codeRunBtn = document.getElementById('btn-code-run') as HTMLButtonElement;
+    this.codeStopBtn = document.getElementById('btn-code-stop') as HTMLButtonElement;
+    this.codeGutterEl = document.getElementById('code-gutter')!;
+    this.codeEditorEl = document.getElementById('code-editor') as HTMLTextAreaElement;
+    this.codeErrorEl = document.getElementById('code-error')!;
+    const codeCloseBtn = document.getElementById('btn-code-close') as HTMLButtonElement;
 
     this.alertShortEl = document.getElementById('alert-short')!;
     this.alertShortTitleEl = document.getElementById('alert-short-title')!;
@@ -223,6 +251,7 @@ export class HudController {
     this.btnLdr.addEventListener('click', () => actions.onToggleComponent('ldr'));
     this.btnRgb.addEventListener('click', () => actions.onToggleComponent('rgb_led'));
     this.btnSoundToggle.addEventListener('click', () => actions.onToggleSound());
+    this.btnMove.addEventListener('click', () => actions.onMoveSelected());
     deleteBtn.addEventListener('click', () => actions.onDeleteSelected());
 
     this.potSliderEl.addEventListener('input', () => {
@@ -335,6 +364,55 @@ export class HudController {
       this.colorRowEl.appendChild(btn);
       this.swatchButtons.set(spec.id, btn);
     }
+
+    // Arduino code editor drawer
+    for (const tpl of SKETCH_TEMPLATES) {
+      const opt = document.createElement('option');
+      opt.value = tpl.id;
+      opt.textContent = tpl.label;
+      this.codeTemplateSelectEl.appendChild(opt);
+    }
+    this.codeTemplateSelectEl.value = SKETCH_TEMPLATES[0].id;
+    this.codeEditorEl.value = SKETCH_TEMPLATES[0].code;
+    this.updateCodeGutter();
+
+    const toggleCodeDrawer = (forceOpen?: boolean) => {
+      const nextOpen =
+        forceOpen !== undefined
+          ? forceOpen
+          : this.codeDrawerEl.classList.contains('is-hidden');
+      this.codeDrawerEl.classList.toggle('is-hidden', !nextOpen);
+      this.btnCodeToggle.classList.toggle('is-active', nextOpen);
+    };
+    this.btnCodeToggle.addEventListener('click', () => toggleCodeDrawer());
+    codeCloseBtn.addEventListener('click', () => toggleCodeDrawer(false));
+
+    this.codeTemplateSelectEl.addEventListener('change', () => {
+      const found = SKETCH_TEMPLATES.find((t) => t.id === this.codeTemplateSelectEl.value);
+      if (!found) return;
+      this.codeEditorEl.value = found.code;
+      this.updateCodeGutter();
+      this.codeErrorEl.classList.add('is-hidden');
+      this.codeErrorEl.textContent = '';
+    });
+
+    this.codeEditorEl.addEventListener('input', () => this.updateCodeGutter());
+    this.codeEditorEl.addEventListener('scroll', () => {
+      this.codeGutterEl.scrollTop = this.codeEditorEl.scrollTop;
+    });
+    this.codeEditorEl.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Tab') return;
+      ev.preventDefault();
+      const start = this.codeEditorEl.selectionStart;
+      const end = this.codeEditorEl.selectionEnd;
+      const val = this.codeEditorEl.value;
+      this.codeEditorEl.value = `${val.slice(0, start)}  ${val.slice(end)}`;
+      this.codeEditorEl.selectionStart = this.codeEditorEl.selectionEnd = start + 2;
+      this.updateCodeGutter();
+    });
+
+    this.codeRunBtn.addEventListener('click', () => actions.onCodeRun(this.codeEditorEl.value));
+    this.codeStopBtn.addEventListener('click', () => actions.onCodeStop());
 
     this.updateHint();
   }
@@ -537,6 +615,12 @@ export class HudController {
     this.updateHint();
   }
 
+  setMovingComponent(active: boolean): void {
+    this.movingComponent = active;
+    this.syncSelectionBar();
+    this.updateHint();
+  }
+
   setDrawingWire(active: boolean): void {
     this.drawingWire = active;
     this.updateHint();
@@ -552,9 +636,14 @@ export class HudController {
       }
     }
     this.syncSelectionBar();
+    this.updateHint();
   }
 
   private syncSelectionBar(): void {
+    if (this.movingComponent) {
+      this.selectionBarEl.classList.remove('is-visible');
+      return;
+    }
     const state = this.lastSelection;
     this.potControlsEl.classList.add('is-hidden');
     this.ldrControlsEl.classList.add('is-hidden');
@@ -566,6 +655,7 @@ export class HudController {
         this.resistorControlsEl.classList.remove('is-hidden');
         this.ledColorControlsEl.classList.add('is-hidden');
         this.btnHoldButton.classList.add('is-hidden');
+        this.btnMove.classList.add('is-hidden');
         this.btnDelete.classList.add('is-hidden');
         this.selectionBarEl.classList.add('is-visible');
         return;
@@ -576,6 +666,7 @@ export class HudController {
         this.resistorControlsEl.classList.add('is-hidden');
         this.ledColorControlsEl.classList.remove('is-hidden');
         this.btnHoldButton.classList.add('is-hidden');
+        this.btnMove.classList.add('is-hidden');
         this.btnDelete.classList.add('is-hidden');
         this.selectionBarEl.classList.add('is-visible');
         return;
@@ -594,6 +685,7 @@ export class HudController {
       this.ledColorControlsEl.classList.toggle('is-hidden', state.kind !== 'led');
       this.btnHoldButton.classList.toggle('is-hidden', state.kind !== 'button');
       this.btnHoldButton.classList.toggle('is-pressed', Boolean(state.pressed));
+      this.btnMove.classList.remove('is-hidden');
       if (state.kind === 'potentiometer') {
         const pct = Math.round((state.potPosition ?? 0.5) * 100);
         this.potSliderEl.value = String(pct);
@@ -611,6 +703,7 @@ export class HudController {
       this.resistorControlsEl.classList.add('is-hidden');
       this.ledColorControlsEl.classList.add('is-hidden');
       this.btnHoldButton.classList.add('is-hidden');
+      this.btnMove.classList.add('is-hidden');
       for (const [id, btn] of this.swatchButtons.entries()) {
         btn.classList.toggle('is-active', id === state.color);
       }
@@ -687,11 +780,52 @@ export class HudController {
     this.alertEcoEl.classList.remove('is-hidden');
   }
 
+  private updateCodeGutter(): void {
+    const count = Math.max(1, this.codeEditorEl.value.split('\n').length);
+    let out = '';
+    for (let i = 1; i <= count; i++) {
+      out += i === count ? `${i}` : `${i}\n`;
+    }
+    this.codeGutterEl.textContent = out;
+  }
+
+  setCodeStatus(running: boolean, error: { message: string; line?: number } | null): void {
+    this.btnD13Toggle.disabled = running;
+    this.btnD13Toggle.title = running
+      ? 'Управляется запущенным Arduino-скетчем'
+      : 'Переключить цифровой выход D13 (5V / 0V)';
+
+    this.codeRunBtn.disabled = running;
+    this.codeStopBtn.disabled = !running;
+
+    this.codeStatusEl.classList.toggle('is-running', running);
+    this.codeStatusEl.classList.toggle('is-error', !running && Boolean(error));
+    if (running) {
+      this.codeStatusEl.textContent = 'Выполняется';
+    } else if (error) {
+      this.codeStatusEl.textContent = 'Ошибка';
+    } else {
+      this.codeStatusEl.textContent = 'Остановлен';
+    }
+
+    if (error) {
+      this.codeErrorEl.textContent = error.message;
+      this.codeErrorEl.classList.remove('is-hidden');
+    } else {
+      this.codeErrorEl.textContent = '';
+      this.codeErrorEl.classList.add('is-hidden');
+    }
+  }
+
   private updateHint(): void {
-    if (this.activeKind) {
+    if (this.movingComponent) {
+      this.hintEl.textContent = 'Клик — переместить сюда · R — повернуть на 90° · Esc / ПКМ — отмена';
+    } else if (this.activeKind) {
       this.hintEl.textContent = 'Клик — установить на макетку · R — повернуть на 90° · Esc — отмена';
     } else if (this.drawingWire) {
       this.hintEl.textContent = 'Клик по свободному пину — соединить · Esc / ПКМ — отмена';
+    } else if (this.lastSelection.type === 'component') {
+      this.hintEl.textContent = 'M — переместить · R — повернуть на 90° · Delete — удалить · Esc — снять выделение';
     } else {
       this.hintEl.textContent =
         'ЛКМ по пину — провод · Колёсико — зум · Drag — вращение · Delete — удалить';

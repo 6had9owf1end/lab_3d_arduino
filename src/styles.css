@@ -151,6 +151,15 @@ body,
   border-color: var(--accent-hover);
 }
 
+.hud-btn-move {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
+.hud-btn-move:hover {
+  background: #bae6fd;
+}
+
 .hud-btn-danger {
   background: #fee2e2;
   color: var(--danger);
@@ -942,4 +951,196 @@ body,
 .dock-btn {
   padding: 7px 11px;
   font-size: 12px;
+}
+
+/* Arduino code editor slide-out drawer */
+.hud-btn-code {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
+.hud-btn-code:hover {
+  background: #bae6fd;
+}
+
+.hud-btn-code.is-active {
+  background: #0f172a;
+  color: #38bdf8;
+  border-color: #0f172a;
+}
+
+.hud-btn-pin:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.code-drawer {
+  position: fixed;
+  right: 14px;
+  top: 62px;
+  bottom: 92px;
+  width: 380px;
+  max-width: calc(100vw - 28px);
+  z-index: 26;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.code-drawer.is-hidden {
+  display: none;
+}
+
+.code-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.code-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.code-status {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.22);
+  color: var(--text-muted);
+}
+
+.code-status.is-running {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.code-status.is-error {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.code-close {
+  appearance: none;
+  border: none;
+  background: transparent;
+  font-size: 19px;
+  line-height: 1;
+  color: #64748b;
+  cursor: pointer;
+  padding: 0 4px;
+}
+
+.code-close:hover {
+  color: var(--text-main);
+}
+
+.code-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.code-select {
+  flex: 1;
+  min-width: 130px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  background: #ffffff;
+  color: var(--text-main);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.code-btn-run {
+  background: #16a34a;
+  color: #ffffff;
+  border-color: #15803d;
+}
+
+.code-btn-run:hover:not(:disabled) {
+  background: #15803d;
+}
+
+.code-btn-stop {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.code-btn-stop:hover:not(:disabled) {
+  background: #fecaca;
+}
+
+.code-btn-run:disabled,
+.code-btn-stop:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.code-editor-wrap {
+  flex: 1;
+  min-height: 180px;
+  display: flex;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid rgba(15, 23, 42, 0.25);
+  background: #0f172a;
+}
+
+.code-gutter {
+  margin: 0;
+  padding: 10px 8px 10px 10px;
+  min-width: 34px;
+  text-align: right;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #64748b;
+  background: #1e293b;
+  border-right: 1px solid rgba(148, 163, 184, 0.16);
+  user-select: none;
+  overflow: hidden;
+  white-space: pre;
+}
+
+.code-textarea {
+  flex: 1;
+  margin: 0;
+  padding: 10px;
+  border: none;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: #e2e8f0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  tab-size: 2;
+  white-space: pre;
+  overflow: auto;
+}
+
+.code-error {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #991b1b;
+  background: #fee2e2;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  padding: 7px 10px;
+}
+
+.code-error.is-hidden {
+  display: none;
 }

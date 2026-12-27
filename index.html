@@ -93,10 +93,40 @@
     </div>
 
     <div class="hud-panel hud-top-right">
+      <button type="button" class="hud-btn hud-btn-code" id="btn-code-toggle" title="Открыть редактор кода Arduino">
+        💻 Код
+      </button>
+      <div class="divider"></div>
       <button type="button" class="hud-btn" data-preset="assembly">Сборка</button>
       <button type="button" class="hud-btn" data-preset="isometric">Изометрия</button>
       <button type="button" class="hud-btn" data-preset="reset">Сброс</button>
     </div>
+
+    <aside class="hud-panel code-drawer is-hidden" id="code-drawer" aria-label="Редактор кода Arduino">
+      <div class="code-header">
+        <span class="code-title">💻 Код Arduino</span>
+        <span class="code-status" id="code-status">Остановлен</span>
+        <button type="button" class="code-close" id="btn-code-close" aria-label="Закрыть">×</button>
+      </div>
+      <div class="code-toolbar">
+        <select class="code-select" id="code-template-select" aria-label="Шаблон скетча"></select>
+        <button type="button" class="hud-btn code-btn-run" id="btn-code-run">▶ Запустить код</button>
+        <button type="button" class="hud-btn code-btn-stop" id="btn-code-stop" disabled>⏹ Стоп</button>
+      </div>
+      <div class="code-editor-wrap">
+        <pre class="code-gutter" id="code-gutter" aria-hidden="true">1</pre>
+        <textarea
+          class="code-textarea"
+          id="code-editor"
+          spellcheck="false"
+          autocomplete="off"
+          autocorrect="off"
+          autocapitalize="off"
+          aria-label="Код скетча Arduino"
+        ></textarea>
+      </div>
+      <div class="code-error is-hidden" id="code-error"></div>
+    </aside>
 
     <aside class="hud-panel mission-card" id="mission-card">
       <div class="mission-header">
@@ -155,6 +185,9 @@
           <span class="slider-label">☀️ День</span>
           <span class="slider-readout" id="ldr-readout">7.1 кОм</span>
         </div>
+        <button type="button" class="hud-btn hud-btn-move is-hidden" id="btn-move" title="Переместить компонент (M)">
+          ↔ Переместить
+        </button>
         <button type="button" class="hud-btn hud-btn-danger" id="btn-delete" title="Удалить (Delete)">
           Удалить
         </button>

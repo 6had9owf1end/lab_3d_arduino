@@ -2,6 +2,7 @@ import { BuzzerAudio } from './audio/BuzzerAudio';
 import { EventBus } from './core/EventBus';
 import { MissionManager } from './missions/MissionManager';
 import type { AppMode } from './missions/types';
+import { ArduinoRunner } from './physics/ArduinoRunner';
 import { SimulationEngine } from './physics/SimulationEngine';
 import { SimulatorApp } from './scene/SimulatorApp';
 import { HudController } from './ui/HudController';
@@ -28,6 +29,7 @@ function saveEcoMode(enabled: boolean): void {
 
 const eventBus = new EventBus();
 const simulationEngine = new SimulationEngine(eventBus);
+const arduinoRunner = new ArduinoRunner(eventBus);
 const missionManager = new MissionManager();
 const buzzerAudio = new BuzzerAudio();
 
@@ -84,6 +86,7 @@ const refreshMissionUi = (showFeedback = false) => {
 
 const loadCurrentMission = () => {
   if (!sceneReady) return;
+  arduinoRunner.stop();
   const mission = missionManager.getCurrentMission();
   missionManager.resetHint();
   hud.hideVictory();
@@ -127,9 +130,18 @@ const hud = new HudController({
   onXRayToggle: (enabled) => app.setXRay(enabled),
   onToggleComponent: (kind) => app.togglePlacementMode(kind),
   onWireColorSelect: (color) => app.setSelectedWireColor(color),
+  onMoveSelected: () => app.startMoveSelected(),
   onDeleteSelected: () => app.deleteSelection(),
-  onToggleSimulation: () => simulationEngine.toggleRunning(),
-  onToggleD13: () => simulationEngine.toggleD13(),
+  onToggleSimulation: () => {
+    if (simulationEngine.getState().running) {
+      arduinoRunner.stop();
+    }
+    simulationEngine.toggleRunning();
+  },
+  onToggleD13: () => {
+    if (arduinoRunner.isRunning()) return;
+    simulationEngine.toggleD13();
+  },
   onRepairBurned: () => simulationEngine.repairBurnedComponents(),
   onToggleEcoMode: () => applyEcoMode(!app.isEcoMode()),
   onEnableEcoMode: () => applyEcoMode(true),
@@ -178,6 +190,7 @@ const hud = new HudController({
     switchMode('free', true);
   },
   onClearBoard: () => {
+    arduinoRunner.stop();
     app.clearWorkbench();
     simulationEngine.resetAll(false);
     refreshMissionUi(false);
@@ -209,7 +222,16 @@ const hud = new HudController({
   },
   onPotPositionChange: (pos) => app.setSelectedPotPosition(pos),
   onLdrLightChange: (light) => app.setSelectedLdrLight(light),
+  onCodeRun: (source) => {
+    simulationEngine.setRunning(true);
+    arduinoRunner.start(source);
+  },
+  onCodeStop: () => {
+    arduinoRunner.stop();
+  },
 });
+
+arduinoRunner.onStatusChange((st) => hud.setCodeStatus(st.running, st.error));
 
 app = new SimulatorApp(viewport, eventBus, {
   onTooltipChange: (state) => hud.setTooltip(state),
@@ -219,6 +241,7 @@ app = new SimulatorApp(viewport, eventBus, {
     hud.setSelection(state);
   },
   onPlacementModeChange: (kind) => hud.setPlacementMode(kind),
+  onMovingChange: (active) => hud.setMovingComponent(active),
   onDrawingWireChange: (active) => hud.setDrawingWire(active),
   onSimulationStateChange: (state) => {
     buzzerAudio.updateFromState(state);

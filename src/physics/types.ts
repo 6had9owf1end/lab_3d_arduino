@@ -2,6 +2,7 @@
 
 export type LedStatus = 'OFF' | 'NORMAL' | 'OVERHEAT' | 'BURNED';
 export type PhysicsLedColor = 'red' | 'yellow' | 'green';
+export type DigitalPinMode = 'INPUT' | 'OUTPUT';
 
 export interface PhysicsComponent {
   id: string;
@@ -100,6 +101,8 @@ export interface MnaSolveInput {
   components: readonly PhysicsComponent[];
   wires: readonly PhysicsWire[];
   burnedIds: ReadonlySet<string>;
+  pinModes?: Record<string, DigitalPinMode>;
+  digitalStates?: Record<string, boolean>;
   digitalPinStates?: Record<string, boolean>;
 }
 
@@ -125,6 +128,8 @@ export interface BurnedEventInfo {
 export interface SimulationState {
   running: boolean;
   d13High: boolean;
+  pinModes: Record<string, DigitalPinMode>;
+  digitalStates: Record<string, boolean>;
   shortCircuit: boolean;
   shortCircuitMessage?: string;
   arduinoLedOn: boolean;

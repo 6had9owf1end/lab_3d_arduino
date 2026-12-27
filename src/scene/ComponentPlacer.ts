@@ -39,6 +39,14 @@ interface PlacedEntry {
   potKnob?: THREE.Object3D;
 }
 
+interface MovingState {
+  id: string;
+  entry: PlacedEntry;
+  oldPins: Record<string, string>;
+  oldPosition: THREE.Vector3;
+  oldRotationDeg: number;
+}
+
 const BAND_NAMES = new Set(['band_1', 'band_2', 'band_3', 'band_4']);
 const VALID_TINT = new THREE.Color('#22c55e');
 const INVALID_TINT = new THREE.Color('#ef4444');
@@ -90,6 +98,7 @@ export class ComponentPlacer {
   private hasHoverPoint = false;
 
   private selectedId: string | null = null;
+  private movingState: MovingState | null = null;
   private nextId = 1;
   private readonly entries = new Map<string, PlacedEntry>();
   private readonly snapPlane: THREE.Plane;
@@ -111,6 +120,14 @@ export class ComponentPlacer {
 
   getActiveKind(): ComponentKind | null {
     return this.activeKind;
+  }
+
+  isMoving(): boolean {
+    return this.movingState !== null;
+  }
+
+  private getPreviewKind(): ComponentKind | null {
+    return this.movingState ? this.movingState.entry.record.kind : this.activeKind;
   }
 
   getSelectedId(): string | null {
@@ -308,28 +325,19 @@ export class ComponentPlacer {
     }
   }
 
-  setMode(kind: ComponentKind | null): void {
-    if (this.activeKind === kind) {
-      kind = null;
-    }
+  private buildPreview(
+    kind: ComponentKind,
+    opts?: { resistanceOhms?: number; ledColor?: LedColorId; potPosition?: number },
+  ): void {
     this.clearPreview();
-    this.activeKind = kind;
-    this.rotationSteps = 0;
-    this.snappedMatch = null;
-    this.previewValid = false;
-
-    if (kind === null) {
-      this.pinLayer.clearSnapHighlight();
-      return;
-    }
-
-    this.select(null);
-
     const { template } = this.getSpec(kind);
     const clone = template.clone(true);
     const mats: THREE.MeshStandardMaterial[] = [];
 
     clone.traverse((obj) => {
+      if (kind === 'potentiometer' && obj.name === 'pot_knob') {
+        obj.rotation.y = THREE.MathUtils.degToRad(135 - (opts?.potPosition ?? 0.5) * 270);
+      }
       const mesh = obj as THREE.Mesh;
       if (!mesh.isMesh) return;
       mesh.castShadow = false;
@@ -360,9 +368,9 @@ export class ComponentPlacer {
     });
 
     if (kind === 'resistor') {
-      applyResistorBands(this.previewBandMaterials, this.nextResistorOhms);
+      applyResistorBands(this.previewBandMaterials, opts?.resistanceOhms ?? this.nextResistorOhms);
     } else if (kind === 'led') {
-      const spec = LED_COLOR_SPECS[this.nextLedColor];
+      const spec = LED_COLOR_SPECS[opts?.ledColor ?? this.nextLedColor];
       for (const mat of this.previewBulbMaterials) {
         mat.color.set(spec.baseHex);
       }
@@ -372,49 +380,21 @@ export class ComponentPlacer {
     this.previewMaterials = mats;
     this.previewRoot.visible = false;
     this.placedGroup.add(this.previewRoot);
-
-    if (this.hasHoverPoint) {
-      this.applySnapAtPoint(this.lastHoverHit);
-    }
   }
 
-  rotate90(): void {
-    if (!this.activeKind) return;
-    this.rotationSteps = (this.rotationSteps + 1) % 4;
-    if (this.hasHoverPoint) {
-      this.applySnapAtPoint(this.lastHoverHit);
-    }
-  }
-
-  updateHover(raycaster: THREE.Raycaster): { snapped: boolean; valid: boolean; pinNames?: string } {
-    if (!this.activeKind || !this.previewRoot) {
-      return { snapped: false, valid: false };
-    }
-    const hit = new THREE.Vector3();
-    if (!raycaster.ray.intersectPlane(this.snapPlane, hit)) {
-      this.previewRoot.visible = false;
-      this.snappedMatch = null;
-      this.previewValid = false;
-      this.pinLayer.clearSnapHighlight();
-      return { snapped: false, valid: false };
-    }
-
-    this.lastHoverHit.copy(hit);
-    this.hasHoverPoint = true;
-    return this.applySnapAtPoint(hit);
-  }
-
-  private applySnapAtPoint(cursorWorld: THREE.Vector3): {
-    snapped: boolean;
-    valid: boolean;
-    pinNames?: string;
-  } {
-    if (!this.activeKind || !this.previewRoot) {
-      return { snapped: false, valid: false };
-    }
-
-    const { legsSpec } = this.getSpec(this.activeKind);
-    const rotY = this.rotationSteps * (Math.PI / 2);
+  private findBestSnap(
+    kind: ComponentKind,
+    rotationSteps: number,
+    targetWorld: THREE.Vector3,
+    maxRadius: number,
+    requireUnoccupied: boolean,
+  ): {
+    pinsByName: Record<string, PinRecord>;
+    pinsList: PinRecord[];
+    center: THREE.Vector3;
+  } | null {
+    const { legsSpec } = this.getSpec(kind);
+    const rotY = rotationSteps * (Math.PI / 2);
     const rotated = legsSpec.legs.map((l) => ({
       name: l.name,
       offset: l.localPos.clone().applyAxisAngle(this.yAxis, rotY),
@@ -429,7 +409,7 @@ export class ComponentPlacer {
       pinsList: PinRecord[];
       center: THREE.Vector3;
     } | null = null;
-    let bestDistSq = 1.6 * 1.6;
+    let bestDistSq = maxRadius * maxRadius;
 
     for (const pin0 of breadboardPins) {
       candidateCenter.set(
@@ -437,8 +417,8 @@ export class ComponentPlacer {
         pin0.worldPos.y,
         pin0.worldPos.z - anchor.offset.z,
       );
-      const dx = candidateCenter.x - cursorWorld.x;
-      const dz = candidateCenter.z - cursorWorld.z;
+      const dx = candidateCenter.x - targetWorld.x;
+      const dz = candidateCenter.z - targetWorld.z;
       const dSq = dx * dx + dz * dz;
       if (dSq >= bestDistSq) continue;
 
@@ -465,6 +445,8 @@ export class ComponentPlacer {
       }
 
       if (!allMatched) continue;
+      if (requireUnoccupied && pinsList.some((p) => p.occupied)) continue;
+
       bestDistSq = dSq;
       best = {
         pinsByName,
@@ -472,6 +454,226 @@ export class ComponentPlacer {
         center: candidateCenter.clone(),
       };
     }
+
+    return best;
+  }
+
+  setMode(kind: ComponentKind | null): void {
+    if (this.movingState) {
+      this.cancelMove();
+    }
+    if (this.activeKind === kind) {
+      kind = null;
+    }
+    this.clearPreview();
+    this.activeKind = kind;
+    this.rotationSteps = 0;
+    this.snappedMatch = null;
+    this.previewValid = false;
+
+    if (kind === null) {
+      this.pinLayer.clearSnapHighlight();
+      return;
+    }
+
+    this.select(null);
+    this.buildPreview(kind);
+
+    if (this.hasHoverPoint) {
+      this.applySnapAtPoint(this.lastHoverHit);
+    }
+  }
+
+  startMoveSelected(): boolean {
+    if (!this.selectedId) return false;
+    return this.startMove(this.selectedId);
+  }
+
+  startMove(id: string): boolean {
+    if (this.movingState) return false;
+    const entry = this.entries.get(id);
+    if (!entry) return false;
+
+    if (this.activeKind !== null) {
+      this.setMode(null);
+    }
+
+    this.movingState = {
+      id,
+      entry,
+      oldPins: { ...entry.record.pins },
+      oldPosition: entry.record.position.clone(),
+      oldRotationDeg: entry.record.rotationDeg,
+    };
+
+    this.select(null);
+    entry.object3D.visible = false;
+
+    // Temporarily free old pins so the part can shift overlapping its own previous footprint.
+    for (const pinId of Object.values(entry.record.pins)) {
+      this.pinRegistry.release(pinId);
+    }
+
+    this.rotationSteps = ((Math.round(entry.record.rotationDeg / 90) % 4) + 4) % 4;
+    this.buildPreview(entry.record.kind, {
+      resistanceOhms: entry.record.resistanceOhms,
+      ledColor: entry.record.ledColor,
+      potPosition: entry.record.potPosition,
+    });
+
+    this.lastHoverHit.copy(entry.record.position);
+    this.hasHoverPoint = true;
+    this.applySnapAtPoint(entry.record.position);
+    return true;
+  }
+
+  commitMove(): boolean {
+    if (!this.movingState || !this.previewValid || !this.snappedMatch) {
+      return false;
+    }
+    const { entry } = this.movingState;
+    const rotDeg = this.rotationSteps * 90;
+    const rotY = (rotDeg * Math.PI) / 180;
+
+    const newPinsMap: Record<string, string> = {};
+    for (const [legName, pin] of Object.entries(this.snappedMatch.pinsByName)) {
+      newPinsMap[legName] = pin.id;
+      this.pinRegistry.occupy(pin.id, entry.record.id);
+    }
+
+    entry.record.pins = newPinsMap;
+    entry.record.rotationDeg = rotDeg;
+    entry.record.position.copy(this.snappedMatch.center);
+
+    entry.object3D.position.copy(this.snappedMatch.center);
+    entry.object3D.rotation.set(0, rotY, 0);
+    entry.object3D.visible = true;
+
+    this.movingState = null;
+    this.snappedMatch = null;
+    this.previewValid = false;
+    this.clearPreview();
+    this.pinLayer.clearSnapHighlight();
+
+    this.select(entry.record.id);
+    this.eventBus.emitComponentUpdated({
+      id: entry.record.id,
+      kind: entry.record.kind,
+      pins: { ...newPinsMap },
+      rotationDeg: rotDeg,
+    });
+    return true;
+  }
+
+  cancelMove(): boolean {
+    if (!this.movingState) return false;
+    const { entry, oldPins, oldPosition, oldRotationDeg } = this.movingState;
+
+    for (const pinId of Object.values(oldPins)) {
+      this.pinRegistry.occupy(pinId, entry.record.id);
+    }
+
+    entry.record.pins = { ...oldPins };
+    entry.record.rotationDeg = oldRotationDeg;
+    entry.record.position.copy(oldPosition);
+
+    const oldRotY = (oldRotationDeg * Math.PI) / 180;
+    entry.object3D.position.copy(oldPosition);
+    entry.object3D.rotation.set(0, oldRotY, 0);
+    entry.object3D.visible = true;
+
+    this.movingState = null;
+    this.snappedMatch = null;
+    this.previewValid = false;
+    this.clearPreview();
+    this.pinLayer.clearSnapHighlight();
+
+    this.select(entry.record.id);
+    return true;
+  }
+
+  rotateSelectedInPlace(): boolean {
+    if (!this.selectedId || this.movingState || this.activeKind) return false;
+    const entry = this.entries.get(this.selectedId);
+    if (!entry) return false;
+
+    const oldPins = { ...entry.record.pins };
+    const oldSteps = ((Math.round(entry.record.rotationDeg / 90) % 4) + 4) % 4;
+    const nextSteps = (oldSteps + 1) % 4;
+
+    for (const pinId of Object.values(oldPins)) {
+      this.pinRegistry.release(pinId);
+    }
+
+    const best = this.findBestSnap(entry.record.kind, nextSteps, entry.record.position, 0.55, true);
+    if (!best) {
+      for (const pinId of Object.values(oldPins)) {
+        this.pinRegistry.occupy(pinId, entry.record.id);
+      }
+      return false;
+    }
+
+    const nextRotDeg = nextSteps * 90;
+    const nextRotY = (nextRotDeg * Math.PI) / 180;
+    const newPinsMap: Record<string, string> = {};
+    for (const [legName, pin] of Object.entries(best.pinsByName)) {
+      newPinsMap[legName] = pin.id;
+      this.pinRegistry.occupy(pin.id, entry.record.id);
+    }
+
+    entry.record.pins = newPinsMap;
+    entry.record.rotationDeg = nextRotDeg;
+    entry.record.position.copy(best.center);
+    entry.object3D.position.copy(best.center);
+    entry.object3D.rotation.set(0, nextRotY, 0);
+
+    this.eventBus.emitComponentUpdated({
+      id: entry.record.id,
+      kind: entry.record.kind,
+      pins: { ...newPinsMap },
+      rotationDeg: nextRotDeg,
+    });
+    return true;
+  }
+
+  rotate90(): void {
+    if (!this.getPreviewKind()) return;
+    this.rotationSteps = (this.rotationSteps + 1) % 4;
+    if (this.hasHoverPoint) {
+      this.applySnapAtPoint(this.lastHoverHit);
+    }
+  }
+
+  updateHover(raycaster: THREE.Raycaster): { snapped: boolean; valid: boolean; pinNames?: string } {
+    if (!this.getPreviewKind() || !this.previewRoot) {
+      return { snapped: false, valid: false };
+    }
+    const hit = new THREE.Vector3();
+    if (!raycaster.ray.intersectPlane(this.snapPlane, hit)) {
+      this.previewRoot.visible = false;
+      this.snappedMatch = null;
+      this.previewValid = false;
+      this.pinLayer.clearSnapHighlight();
+      return { snapped: false, valid: false };
+    }
+
+    this.lastHoverHit.copy(hit);
+    this.hasHoverPoint = true;
+    return this.applySnapAtPoint(hit);
+  }
+
+  private applySnapAtPoint(cursorWorld: THREE.Vector3): {
+    snapped: boolean;
+    valid: boolean;
+    pinNames?: string;
+  } {
+    const kind = this.getPreviewKind();
+    if (!kind || !this.previewRoot) {
+      return { snapped: false, valid: false };
+    }
+
+    const rotY = this.rotationSteps * (Math.PI / 2);
+    const best = this.findBestSnap(kind, this.rotationSteps, cursorWorld, 1.6, false);
 
     this.previewRoot.visible = true;
     this.previewRoot.rotation.set(0, rotY, 0);
@@ -484,13 +686,13 @@ export class ComponentPlacer {
       this.tintPreview(this.previewValid);
 
       let pinNames: string;
-      if (this.activeKind === 'led') {
+      if (kind === 'led') {
         const a = best.pinsByName.leg_anode;
         const c = best.pinsByName.leg_cathode;
         pinNames = `+${a.displayName} ↔ −${c.displayName}`;
-      } else if (this.activeKind === 'buzzer') {
+      } else if (kind === 'buzzer') {
         pinNames = `+${best.pinsByName.leg_pos.displayName} ↔ −${best.pinsByName.leg_neg.displayName}`;
-      } else if (this.activeKind === 'button' || this.activeKind === 'rgb_led' || this.activeKind === 'potentiometer') {
+      } else if (kind === 'button' || kind === 'rgb_led' || kind === 'potentiometer') {
         pinNames = best.pinsList.map((p) => p.displayName).join(' · ');
       } else {
         pinNames = `${best.pinsList[0].displayName} ↔ ${best.pinsList[1].displayName}`;
@@ -716,6 +918,7 @@ export class ComponentPlacer {
   }
 
   clearAll(): void {
+    this.cancelMove();
     this.setMode(null);
     this.selectedId = null;
     for (const entry of this.entries.values()) {
@@ -738,7 +941,9 @@ export class ComponentPlacer {
   raycastComponent(raycaster: THREE.Raycaster): string | null {
     const targets: THREE.Object3D[] = [];
     for (const entry of this.entries.values()) {
-      targets.push(entry.object3D);
+      if (entry.object3D.visible) {
+        targets.push(entry.object3D);
+      }
     }
     if (targets.length === 0) return null;
 
@@ -895,6 +1100,9 @@ export class ComponentPlacer {
   }
 
   deleteComponent(id: string): boolean {
+    if (this.movingState?.id === id) {
+      this.cancelMove();
+    }
     const entry = this.entries.get(id);
     if (!entry) return false;
 
@@ -937,6 +1145,7 @@ export class ComponentPlacer {
   }
 
   dispose(): void {
+    this.movingState = null;
     this.clearPreview();
     for (const entry of this.entries.values()) {
       for (const mat of entry.materials) mat.dispose();
