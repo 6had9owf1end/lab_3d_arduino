@@ -38,6 +38,12 @@ export class SimulationEngine {
   private digitalStates: Record<string, boolean> = createInitialDigitalStates();
   private analogVoltages: Record<string, number> = {};
   private toneFrequencies: Record<string, number> = {};
+  private servoAngles: Record<string, number> = {};
+  private lcdBacklight = false;
+  private lcdLines: [string, string] = ['                ', '                '];
+  private lcdCol = 0;
+  private lcdRow = 0;
+  private neoPixelBuffers: Record<string, Array<[number, number, number]>> = {};
   private batchDepth = 0;
   private batchDirty = false;
   private readonly components = new Map<string, PhysicsComponent>();
@@ -66,6 +72,9 @@ export class SimulationEngine {
           pressed: e.pressed,
           potPosition: e.potPosition,
           lightLevel: e.lightLevel,
+          distanceCm: e.distanceCm,
+          obstacleDetected: e.obstacleDetected,
+          switchPosition: e.switchPosition,
         });
         this.recalculate();
       }),
@@ -78,6 +87,9 @@ export class SimulationEngine {
         if (e.pressed !== undefined) comp.pressed = e.pressed;
         if (e.potPosition !== undefined) comp.potPosition = e.potPosition;
         if (e.lightLevel !== undefined) comp.lightLevel = e.lightLevel;
+        if (e.distanceCm !== undefined) comp.distanceCm = e.distanceCm;
+        if (e.obstacleDetected !== undefined) comp.obstacleDetected = e.obstacleDetected;
+        if (e.switchPosition !== undefined) comp.switchPosition = e.switchPosition;
         this.recalculate();
       }),
       eventBus.onComponentRemoved((e) => {
@@ -146,6 +158,39 @@ export class SimulationEngine {
         this.resetDigitalPins(Boolean(e.allInput));
         this.recalculate();
       }),
+      eventBus.onServoWrite((e) => {
+        const clamped = Math.min(Math.max(e.angle, 0), 180);
+        if (this.servoAngles[e.pinId] === clamped) return;
+        this.servoAngles[e.pinId] = clamped;
+        this.recalculate();
+      }),
+      eventBus.onLcdCommand((e) => {
+        if (e.type === 'init') {
+          this.lcdLines = ['                ', '                '];
+          this.lcdCol = 0;
+          this.lcdRow = 0;
+        } else if (e.type === 'backlight') {
+          this.lcdBacklight = e.on;
+        } else if (e.type === 'clear') {
+          this.lcdLines = ['                ', '                '];
+          this.lcdCol = 0;
+          this.lcdRow = 0;
+        } else if (e.type === 'setCursor') {
+          this.lcdRow = e.row === 1 ? 1 : 0;
+          this.lcdCol = Math.min(Math.max(Math.trunc(e.col), 0), 15);
+        } else if (e.type === 'print') {
+          const lineChars = this.lcdLines[this.lcdRow].split('');
+          for (let i = 0; i < e.text.length && this.lcdCol < 16; i++) {
+            lineChars[this.lcdCol++] = e.text[i];
+          }
+          this.lcdLines[this.lcdRow] = lineChars.join('');
+        }
+        this.recalculate();
+      }),
+      eventBus.onNeoPixelUpdate((e) => {
+        this.neoPixelBuffers[e.pinId] = e.pixels.map((p) => [p[0], p[1], p[2]]);
+        this.recalculate();
+      }),
     );
   }
 
@@ -158,6 +203,12 @@ export class SimulationEngine {
     this.digitalStates = createInitialDigitalStates();
     this.analogVoltages = {};
     this.toneFrequencies = {};
+    this.servoAngles = {};
+    this.lcdBacklight = false;
+    this.lcdLines = ['                ', '                '];
+    this.lcdCol = 0;
+    this.lcdRow = 0;
+    this.neoPixelBuffers = {};
     this.d13High = false;
   }
 
@@ -182,6 +233,7 @@ export class SimulationEngine {
       pinModes: { ...this.pinModes },
       digitalStates: { ...this.digitalStates },
       pinVoltages: {},
+      wireCurrentsMa: {},
       shortCircuit: false,
       arduinoLedOn: false,
       arduinoLedL: false,
@@ -192,6 +244,16 @@ export class SimulationEngine {
       potentiometers: {},
       ldrs: {},
       rgbLeds: {},
+      servos: {},
+      hcsr04s: {},
+      irReceivers: {},
+      irObstacles: {},
+      lcds: {},
+      batteries: {},
+      slideSwitches: {},
+      dcMotors: {},
+      transistors: {},
+      neoPixels: {},
       hasBurnedComponents: false,
     };
   }
@@ -293,6 +355,9 @@ export class SimulationEngine {
       digitalStates: this.digitalStates,
       analogVoltages: this.analogVoltages,
       toneFrequencies: this.toneFrequencies,
+      servoAngles: this.servoAngles,
+      lcdState: { backlight: this.lcdBacklight, lines: [this.lcdLines[0], this.lcdLines[1]] },
+      neoPixelBuffers: this.neoPixelBuffers,
       components: Array.from(this.components.values()),
       wires: Array.from(this.wires.values()),
       burnedIds: this.burnedIds,
@@ -355,6 +420,7 @@ export class SimulationEngine {
       pinModes: { ...this.pinModes },
       digitalStates: { ...this.digitalStates },
       pinVoltages: { ...result.pinVoltages },
+      wireCurrentsMa: { ...result.wireCurrentsMa },
       shortCircuit: result.shortCircuit,
       shortCircuitMessage: result.shortCircuitMessage,
       arduinoLedOn: poweredOk,
@@ -366,6 +432,16 @@ export class SimulationEngine {
       potentiometers: result.potentiometers,
       ldrs: result.ldrs,
       rgbLeds: result.rgbLeds,
+      servos: result.servos,
+      hcsr04s: result.hcsr04s,
+      irReceivers: result.irReceivers,
+      irObstacles: result.irObstacles,
+      lcds: result.lcds,
+      batteries: result.batteries,
+      slideSwitches: result.slideSwitches,
+      dcMotors: result.dcMotors,
+      transistors: result.transistors,
+      neoPixels: result.neoPixels,
       hasBurnedComponents: this.burnedIds.size > 0,
       latestBurned: this.latestBurned,
     };

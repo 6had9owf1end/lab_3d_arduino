@@ -2,12 +2,15 @@ import * as THREE from 'three';
 import type { EventBus } from '../core/EventBus';
 import type { PinRegistry } from '../core/PinRegistry';
 import {
+  PITCH,
   WIRE_COLOR_HEX,
   type PinRecord,
   type SavedWire,
   type WireColorId,
   type WireRecord,
+  type WireWaypoint,
 } from '../core/types';
+import { snapToGridCm } from '../utils/serialPlotter';
 
 interface WireEntry {
   record: WireRecord;
@@ -19,6 +22,7 @@ interface WireEntry {
 const DEFAULT_COLOR_CYCLE: WireColorId[] = ['red', 'black', 'blue', 'green', 'yellow'];
 const SELECT_EMISSIVE = new THREE.Color('#38bdf8');
 const INVALID_PREVIEW_COLOR = new THREE.Color('#ef4444');
+export const WIRE_ROUTE_Y = 1.24;
 
 function createWireCurve(p0: THREE.Vector3, p3: THREE.Vector3): THREE.CubicBezierCurve3 {
   const dist = p0.distanceTo(p3);
@@ -29,13 +33,93 @@ function createWireCurve(p0: THREE.Vector3, p3: THREE.Vector3): THREE.CubicBezie
   return new THREE.CubicBezierCurve3(p0.clone(), p1, p2, p3.clone());
 }
 
+function createRoutedWireCurve(
+  p0: THREE.Vector3,
+  p3: THREE.Vector3,
+  waypoints: readonly WireWaypoint[],
+): THREE.Curve<THREE.Vector3> {
+  if (waypoints.length === 0) {
+    return createWireCurve(p0, p3);
+  }
+
+  const routeY = Math.max(WIRE_ROUTE_Y, p0.y + 0.28, p3.y + 0.28);
+  const rawPts: THREE.Vector3[] = [
+    p0.clone(),
+    new THREE.Vector3(p0.x, routeY, p0.z),
+    ...waypoints.map((w) => new THREE.Vector3(w.x, w.y, w.z)),
+    new THREE.Vector3(p3.x, routeY, p3.z),
+    p3.clone(),
+  ];
+
+  // Remove near-duplicate consecutive points to avoid degenerate CurvePath segments
+  const pts: THREE.Vector3[] = [rawPts[0]];
+  for (let i = 1; i < rawPts.length; i++) {
+    if (rawPts[i].distanceTo(pts[pts.length - 1]) > 0.04) {
+      pts.push(rawPts[i]);
+    }
+  }
+  if (pts.length < 2) {
+    return createWireCurve(p0, p3);
+  }
+  if (pts.length === 2) {
+    return new THREE.LineCurve3(pts[0], pts[1]);
+  }
+
+  // Build smooth polyline with rounded QuadraticBezierCurve3 corner fillets
+  const path = new THREE.CurvePath<THREE.Vector3>();
+  let cursor = pts[0].clone();
+
+  for (let i = 1; i < pts.length - 1; i++) {
+    const prev = pts[i - 1];
+    const curr = pts[i];
+    const next = pts[i + 1];
+    const lenA = curr.distanceTo(prev);
+    const lenB = next.distanceTo(curr);
+    const radius = Math.min(0.24, lenA * 0.35, lenB * 0.35);
+
+    if (radius < 0.025) {
+      if (cursor.distanceTo(curr) > 0.01) {
+        path.add(new THREE.LineCurve3(cursor.clone(), curr.clone()));
+        cursor = curr.clone();
+      }
+      continue;
+    }
+
+    const dirA = curr.clone().sub(prev).normalize();
+    const dirB = next.clone().sub(curr).normalize();
+    // Skip fillet on nearly collinear segments
+    if (dirA.dot(dirB) > 0.996) {
+      continue;
+    }
+
+    const cornerIn = curr.clone().addScaledVector(dirA, -radius);
+    const cornerOut = curr.clone().addScaledVector(dirB, radius);
+
+    if (cursor.distanceTo(cornerIn) > 0.01) {
+      path.add(new THREE.LineCurve3(cursor.clone(), cornerIn.clone()));
+    }
+    path.add(new THREE.QuadraticBezierCurve3(cornerIn, curr.clone(), cornerOut));
+    cursor = cornerOut.clone();
+  }
+
+  const endPt = pts[pts.length - 1];
+  if (cursor.distanceTo(endPt) > 0.01) {
+    path.add(new THREE.LineCurve3(cursor.clone(), endPt.clone()));
+  }
+
+  return path.curves.length > 0 ? path : createWireCurve(p0, p3);
+}
+
 export class WireManager {
   readonly wiresGroup = new THREE.Group();
 
   private startPin: PinRecord | null = null;
+  private activeWaypoints: WireWaypoint[] = [];
   private previewMesh: THREE.Mesh | null = null;
   private previewMat: THREE.MeshStandardMaterial | null = null;
+  private readonly waypointMarkersGroup = new THREE.Group();
   private lastPreviewEnd = new THREE.Vector3(Infinity, Infinity, Infinity);
+  private previewDirty = false;
 
   private selectedId: string | null = null;
   private nextId = 1;
@@ -47,6 +131,13 @@ export class WireManager {
     roughness: 0.65,
     metalness: 0.1,
   });
+  private readonly markerGeo = new THREE.SphereGeometry(0.055, 8, 8);
+  private readonly markerMat = new THREE.MeshStandardMaterial({
+    color: '#f59e0b',
+    emissive: '#f59e0b',
+    emissiveIntensity: 0.45,
+    roughness: 0.35,
+  });
 
   constructor(
     scene: THREE.Scene,
@@ -54,7 +145,59 @@ export class WireManager {
     private readonly eventBus: EventBus,
   ) {
     this.wiresGroup.name = 'wires_group';
+    this.waypointMarkersGroup.name = 'wire_waypoint_markers';
+    this.wiresGroup.add(this.waypointMarkersGroup);
     scene.add(this.wiresGroup);
+  }
+
+  getWaypointCount(): number {
+    return this.activeWaypoints.length;
+  }
+
+  private syncWaypointMarkers(): void {
+    while (this.waypointMarkersGroup.children.length > 0) {
+      this.waypointMarkersGroup.remove(this.waypointMarkersGroup.children[0]);
+    }
+    for (const wp of this.activeWaypoints) {
+      const m = new THREE.Mesh(this.markerGeo, this.markerMat);
+      m.position.set(wp.x, wp.y, wp.z);
+      m.renderOrder = 10;
+      this.waypointMarkersGroup.add(m);
+    }
+  }
+
+  addWaypoint(worldPos: THREE.Vector3): boolean {
+    if (!this.startPin || this.activeWaypoints.length >= 64) return false;
+    const wp: WireWaypoint = {
+      x: snapToGridCm(worldPos.x, PITCH),
+      y: WIRE_ROUTE_Y,
+      z: snapToGridCm(worldPos.z, PITCH),
+    };
+    const prev =
+      this.activeWaypoints.length > 0
+        ? this.activeWaypoints[this.activeWaypoints.length - 1]
+        : { x: this.startPin.worldPos.x, y: WIRE_ROUTE_Y, z: this.startPin.worldPos.z };
+    const dx = wp.x - prev.x;
+    const dz = wp.z - prev.z;
+    if (dx * dx + dz * dz < 0.014) return false;
+    this.activeWaypoints.push(wp);
+    this.syncWaypointMarkers();
+    this.previewDirty = true;
+    if (Number.isFinite(this.lastPreviewEnd.x)) {
+      this.updatePreview(this.lastPreviewEnd.clone(), true);
+    }
+    return true;
+  }
+
+  removeLastWaypoint(): boolean {
+    if (!this.startPin || this.activeWaypoints.length === 0) return false;
+    this.activeWaypoints.pop();
+    this.syncWaypointMarkers();
+    this.previewDirty = true;
+    if (Number.isFinite(this.lastPreviewEnd.x)) {
+      this.updatePreview(this.lastPreviewEnd.clone(), true);
+    }
+    return true;
   }
 
   isDrawing(): boolean {
@@ -82,6 +225,10 @@ export class WireManager {
       fromName: fromPin?.displayName ?? entry.record.fromPinId,
       toName: toPin?.displayName ?? entry.record.toPinId,
     };
+  }
+
+  getWireRecord(id: string): WireRecord | undefined {
+    return this.entries.get(id)?.record;
   }
 
   private peekNextColor(): WireColorId {
@@ -117,17 +264,19 @@ export class WireManager {
   updatePreview(targetWorldPos: THREE.Vector3, isValidTarget: boolean): void {
     if (!this.startPin || !this.previewMesh || !this.previewMat) return;
 
-    if (this.lastPreviewEnd.distanceToSquared(targetWorldPos) > 0.00004) {
+    if (this.previewDirty || this.lastPreviewEnd.distanceToSquared(targetWorldPos) > 0.00004) {
       const safeEnd = targetWorldPos.clone();
       if (this.startPin.worldPos.distanceTo(safeEnd) < 0.05) {
         safeEnd.y += 0.2;
       }
-      const curve = createWireCurve(this.startPin.worldPos, safeEnd);
-      const nextGeo = new THREE.TubeGeometry(curve, 28, 0.044, 8, false);
+      const curve = createRoutedWireCurve(this.startPin.worldPos, safeEnd, this.activeWaypoints);
+      const tubularSegs = Math.max(28, (this.activeWaypoints.length + 2) * 14);
+      const nextGeo = new THREE.TubeGeometry(curve, tubularSegs, 0.044, 8, false);
       const prevGeo = this.previewMesh.geometry;
       this.previewMesh.geometry = nextGeo;
       prevGeo.dispose();
       this.lastPreviewEnd.copy(targetWorldPos);
+      this.previewDirty = false;
     }
 
     if (isValidTarget) {
@@ -149,9 +298,10 @@ export class WireManager {
 
     const fromPin = this.startPin;
     const color = this.peekNextColor();
+    const waypoints = this.activeWaypoints.map((w) => ({ x: w.x, y: w.y, z: w.z }));
     this.colorCursor++;
     this.cancelWire();
-    return this.createFinalWire(fromPin, targetPin, color);
+    return this.createFinalWire(fromPin, targetPin, color, waypoints);
   }
 
   exportWires(): SavedWire[] {
@@ -161,24 +311,33 @@ export class WireManager {
         fromPinId: entry.record.fromPinId,
         toPinId: entry.record.toPinId,
         color: entry.record.color,
+        ...(entry.record.waypoints && entry.record.waypoints.length > 0
+          ? { waypoints: entry.record.waypoints.map((w) => ({ x: w.x, y: w.y, z: w.z })) }
+          : {}),
       });
     }
     return list;
   }
 
-  connectPreset(fromPinId: string, toPinId: string, color: WireColorId): boolean {
+  connectPreset(
+    fromPinId: string,
+    toPinId: string,
+    color: WireColorId,
+    waypoints?: readonly WireWaypoint[],
+  ): boolean {
     const fromPin = this.pinRegistry.getById(fromPinId);
     const toPin = this.pinRegistry.getById(toPinId);
     if (!fromPin || !toPin || fromPin.id === toPin.id || fromPin.occupied || toPin.occupied) {
       return false;
     }
-    return this.createFinalWire(fromPin, toPin, color);
+    return this.createFinalWire(fromPin, toPin, color, waypoints);
   }
 
   private createFinalWire(
     fromPin: PinRecord,
     toPin: PinRecord,
     color: WireColorId,
+    waypoints?: readonly WireWaypoint[],
   ): boolean {
     const id = `wire_${this.nextId++}`;
 
@@ -187,11 +346,16 @@ export class WireManager {
 
     const p0 = fromPin.worldPos.clone();
     const p3 = toPin.worldPos.clone();
-    const curve = createWireCurve(
+    const wpCopy = waypoints && waypoints.length > 0
+      ? waypoints.map((w) => ({ x: w.x, y: w.y, z: w.z }))
+      : [];
+    const curve = createRoutedWireCurve(
       new THREE.Vector3(p0.x, p0.y + 0.14, p0.z),
       new THREE.Vector3(p3.x, p3.y + 0.14, p3.z),
+      wpCopy,
     );
-    const tubeGeo = new THREE.TubeGeometry(curve, 32, 0.048, 8, false);
+    const tubularSegs = Math.max(32, (wpCopy.length + 2) * 16);
+    const tubeGeo = new THREE.TubeGeometry(curve, tubularSegs, 0.048, 8, false);
     const mat = new THREE.MeshStandardMaterial({
       color: WIRE_COLOR_HEX[color],
       roughness: 0.38,
@@ -220,6 +384,7 @@ export class WireManager {
       fromPinId: fromPin.id,
       toPinId: toPin.id,
       color,
+      ...(wpCopy.length > 0 ? { waypoints: wpCopy } : {}),
     };
     this.entries.set(id, { record, group, tubeMesh, material: mat });
 
@@ -256,6 +421,9 @@ export class WireManager {
 
   cancelWire(): void {
     this.startPin = null;
+    this.activeWaypoints = [];
+    this.syncWaypointMarkers();
+    this.previewDirty = false;
     if (this.previewMesh) {
       this.wiresGroup.remove(this.previewMesh);
       this.previewMesh.geometry.dispose();
@@ -348,5 +516,7 @@ export class WireManager {
     this.entries.clear();
     this.bootGeo.dispose();
     this.bootMat.dispose();
+    this.markerGeo.dispose();
+    this.markerMat.dispose();
   }
 }

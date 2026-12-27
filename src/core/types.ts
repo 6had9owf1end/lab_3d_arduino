@@ -12,9 +12,47 @@ export type ComponentKind =
   | 'buzzer'
   | 'potentiometer'
   | 'ldr'
-  | 'rgb_led';
+  | 'rgb_led'
+  | 'servo'
+  | 'hcsr04'
+  | 'ir_receiver'
+  | 'ir_obstacle'
+  | 'lcd1602'
+  | 'battery_9v'
+  | 'slide_switch'
+  | 'dc_motor'
+  | 'transistor_npn'
+  | 'neopixel_8';
+
+export type RgbPixel = [number, number, number];
+
+export interface IrRemoteButtonSpec {
+  id: string;
+  label: string;
+  code: number;
+}
+
+export const IR_REMOTE_BUTTONS: readonly IrRemoteButtonSpec[] = [
+  { id: 'power', label: '⏻', code: 0x45 },
+  { id: 'up', label: '▲', code: 0x46 },
+  { id: 'left', label: '◀', code: 0x44 },
+  { id: 'ok', label: 'OK', code: 0x40 },
+  { id: 'right', label: '▶', code: 0x43 },
+  { id: 'down', label: '▼', code: 0x15 },
+  { id: '1', label: '1', code: 0x16 },
+  { id: '2', label: '2', code: 0x19 },
+  { id: '3', label: '3', code: 0x0d },
+  { id: '4', label: '4', code: 0x0c },
+  { id: '5', label: '5', code: 0x18 },
+  { id: '6', label: '6', code: 0x5e },
+  { id: '7', label: '7', code: 0x08 },
+  { id: '8', label: '8', code: 0x1c },
+  { id: '9', label: '9', code: 0x5a },
+  { id: '0', label: '0', code: 0x52 },
+];
 export type DigitalPinMode = 'INPUT' | 'OUTPUT' | 'INPUT_PULLUP';
 export type LedColorId = 'red' | 'yellow' | 'green';
+export type CodeEditorMode = 'blocks' | 'blocks_text' | 'text';
 export type CameraPresetId = 'assembly' | 'isometric' | 'reset';
 export type WireColorId = 'red' | 'black' | 'blue' | 'green' | 'yellow';
 
@@ -88,6 +126,15 @@ export interface PlacedComponentRecord {
   pressed?: boolean;
   potPosition?: number;
   lightLevel?: number;
+  distanceCm?: number;
+  obstacleDetected?: boolean;
+  switchPosition?: 0 | 1;
+}
+
+export interface WireWaypoint {
+  x: number;
+  y: number;
+  z: number;
 }
 
 export interface WireRecord {
@@ -95,6 +142,7 @@ export interface WireRecord {
   fromPinId: string;
   toPinId: string;
   color: WireColorId;
+  waypoints?: WireWaypoint[];
 }
 
 export interface ComponentPlacedEvent {
@@ -107,6 +155,9 @@ export interface ComponentPlacedEvent {
   pressed?: boolean;
   potPosition?: number;
   lightLevel?: number;
+  distanceCm?: number;
+  obstacleDetected?: boolean;
+  switchPosition?: 0 | 1;
 }
 
 export interface ComponentUpdatedEvent {
@@ -119,6 +170,9 @@ export interface ComponentUpdatedEvent {
   pressed?: boolean;
   potPosition?: number;
   lightLevel?: number;
+  distanceCm?: number;
+  obstacleDetected?: boolean;
+  switchPosition?: 0 | 1;
 }
 
 export interface ComponentRemovedEvent {
@@ -174,6 +228,30 @@ export interface SerialOutputEvent {
   newline: boolean;
 }
 
+export interface ServoWriteEvent {
+  pin: number;
+  pinId: string;
+  angle: number;
+}
+
+export interface IrCodeEvent {
+  code: number;
+  label: string;
+}
+
+export type LcdCommandEvent =
+  | { type: 'init' }
+  | { type: 'backlight'; on: boolean }
+  | { type: 'clear' }
+  | { type: 'setCursor'; col: number; row: number }
+  | { type: 'print'; text: string };
+
+export interface NeoPixelUpdateEvent {
+  pin: number;
+  pinId: string;
+  pixels: RgbPixel[];
+}
+
 export interface SavedComponent {
   kind: ComponentKind;
   pins: Record<string, string>;
@@ -182,12 +260,16 @@ export interface SavedComponent {
   ledColor?: LedColorId;
   potPosition?: number;
   lightLevel?: number;
+  distanceCm?: number;
+  obstacleDetected?: boolean;
+  switchPosition?: 0 | 1;
 }
 
 export interface SavedWire {
   fromPinId: string;
   toPinId: string;
   color: WireColorId;
+  waypoints?: WireWaypoint[];
 }
 
 export interface WorkbenchSnapshot {
@@ -201,6 +283,8 @@ export interface ArduinoProjectFile {
   components: SavedComponent[];
   wires: SavedWire[];
   code: string;
+  codeMode?: CodeEditorMode;
+  blocklyState?: Record<string, unknown> | null;
 }
 
 export type SelectionState =
@@ -215,6 +299,9 @@ export type SelectionState =
       pressed?: boolean;
       potPosition?: number;
       lightLevel?: number;
+      distanceCm?: number;
+      obstacleDetected?: boolean;
+      switchPosition?: 0 | 1;
     }
   | { type: 'wire'; id: string; color: WireColorId; fromName: string; toName: string };
 
@@ -223,6 +310,7 @@ export interface TooltipState {
   text: string;
   subtext?: string;
   occupied?: boolean;
+  isProbe?: boolean;
   screenX: number;
   screenY: number;
 }

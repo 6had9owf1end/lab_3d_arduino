@@ -7,7 +7,11 @@ import type {
   DigitalPinModeEvent,
   DigitalPinsResetEvent,
   DigitalWriteEvent,
+  IrCodeEvent,
+  LcdCommandEvent,
+  NeoPixelUpdateEvent,
   SerialOutputEvent,
+  ServoWriteEvent,
   ToneEvent,
   WireConnectedEvent,
   WireRemovedEvent,
@@ -31,6 +35,10 @@ export class EventBus {
   private analogWriteListeners = new Set<Listener<AnalogWriteEvent>>();
   private toneChangeListeners = new Set<Listener<ToneEvent>>();
   private serialOutputListeners = new Set<Listener<SerialOutputEvent>>();
+  private servoWriteListeners = new Set<Listener<ServoWriteEvent>>();
+  private irCodeListeners = new Set<Listener<IrCodeEvent>>();
+  private lcdCommandListeners = new Set<Listener<LcdCommandEvent>>();
+  private neoPixelUpdateListeners = new Set<Listener<NeoPixelUpdateEvent>>();
   private simulationStateListeners = new Set<Listener<SimulationState>>();
 
   onComponentPlaced(cb: Listener<ComponentPlacedEvent>): () => void {
@@ -150,6 +158,50 @@ export class EventBus {
 
   emitSerialOutput(payload: SerialOutputEvent): void {
     for (const cb of this.serialOutputListeners) {
+      cb(payload);
+    }
+  }
+
+  onServoWrite(cb: Listener<ServoWriteEvent>): () => void {
+    this.servoWriteListeners.add(cb);
+    return () => this.servoWriteListeners.delete(cb);
+  }
+
+  emitServoWrite(payload: ServoWriteEvent): void {
+    for (const cb of this.servoWriteListeners) {
+      cb(payload);
+    }
+  }
+
+  onIrCode(cb: Listener<IrCodeEvent>): () => void {
+    this.irCodeListeners.add(cb);
+    return () => this.irCodeListeners.delete(cb);
+  }
+
+  emitIrCode(payload: IrCodeEvent): void {
+    for (const cb of this.irCodeListeners) {
+      cb(payload);
+    }
+  }
+
+  onLcdCommand(cb: Listener<LcdCommandEvent>): () => void {
+    this.lcdCommandListeners.add(cb);
+    return () => this.lcdCommandListeners.delete(cb);
+  }
+
+  emitLcdCommand(payload: LcdCommandEvent): void {
+    for (const cb of this.lcdCommandListeners) {
+      cb(payload);
+    }
+  }
+
+  onNeoPixelUpdate(cb: Listener<NeoPixelUpdateEvent>): () => void {
+    this.neoPixelUpdateListeners.add(cb);
+    return () => this.neoPixelUpdateListeners.delete(cb);
+  }
+
+  emitNeoPixelUpdate(payload: NeoPixelUpdateEvent): void {
+    for (const cb of this.neoPixelUpdateListeners) {
       cb(payload);
     }
   }

@@ -1,0 +1,85 @@
+/* Unified IT-school design system tokens (Algonova / Algoritmika inspired) */
+:root {
+  color-scheme: light;
+
+  /* Core brand palette (can be overridden dynamically via PlatformBridge SET_BRANDING) */
+  --brand-primary: #833ae0;
+  --brand-primary-hover: #6d28d9;
+  --brand-primary-soft: color-mix(in srgb, var(--brand-primary) 12%, transparent);
+  --brand-primary-ring: color-mix(in srgb, var(--brand-primary) 30%, transparent);
+  --brand-accent: #ffd600;
+  --brand-accent-hover: #f5c400;
+  --brand-accent-ink: #1f1800;
+  --brand-success: #22c55e;
+  --brand-success-hover: #16a34a;
+  --brand-danger: #ef4444;
+  --brand-danger-hover: #dc2626;
+
+  /* Typography */
+  --font-display: 'Montserrat', 'Nunito', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --font-ui: 'Nunito', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Radii */
+  --radius-card: 16px;
+  --radius-panel: 14px;
+  --radius-btn: 10px;
+  --radius-pill: 999px;
+
+  /* Light surfaces */
+  --page-bg: #f6f5fa;
+  --panel-bg: rgba(255, 255, 255, 0.92);
+  --panel-border: rgba(131, 58, 224, 0.12);
+  --surface-subtle: #f6f5fa;
+  --btn-bg: #f3f1fa;
+  --btn-hover: #e7e2f5;
+  --hint-bg: rgba(255, 255, 255, 0.88);
+  --input-bg: #ffffff;
+  --divider-bg: rgba(131, 58, 224, 0.16);
+  --toggle-track: #d4cfe6;
+  --modal-bg: #ffffff;
+  --code-surface: #161522;
+  --code-gutter-surface: #1e1c2e;
+
+  /* Text */
+  --text-main: #1a162b;
+  --text-muted: #5f5a73;
+
+  /* Semantic aliases */
+  --accent: var(--brand-primary);
+  --accent-hover: var(--brand-primary-hover);
+  --danger: var(--brand-danger);
+
+  /* Soft elevation shadows */
+  --shadow: 0 10px 28px rgba(46, 26, 89, 0.08), 0 2px 6px rgba(46, 26, 89, 0.04);
+  --shadow-lg: 0 24px 64px rgba(26, 22, 43, 0.2), 0 6px 18px rgba(131, 58, 224, 0.12);
+
+  font-family: var(--font-ui);
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* Dark graphite-violet surfaces harmonizing with #833AE0 */
+  --page-bg: #11101a;
+  --panel-bg: rgba(22, 21, 34, 0.92);
+  --panel-border: rgba(167, 139, 250, 0.18);
+  --surface-subtle: #1e1c2e;
+  --btn-bg: #252339;
+  --btn-hover: #322e4b;
+  --hint-bg: rgba(22, 21, 34, 0.88);
+  --input-bg: #1e1c2e;
+  --divider-bg: rgba(167, 139, 250, 0.22);
+  --toggle-track: #3a3654;
+  --modal-bg: #1e1c2e;
+  --code-surface: #12111d;
+  --code-gutter-surface: #1b1929;
+
+  /* Text */
+  --text-main: #f3f2fa;
+  --text-muted: #a9a4c2;
+
+  /* Shadows */
+  --shadow: 0 12px 32px rgba(6, 5, 14, 0.48), 0 2px 8px rgba(131, 58, 224, 0.1);
+  --shadow-lg: 0 26px 68px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(167, 139, 250, 0.18);
+}

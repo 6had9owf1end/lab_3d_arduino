@@ -3,14 +3,37 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>3D Arduino Simulator</title>
+    <title>ArduinoLab — 3D симулятор Arduino</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Montserrat:wght@600;700;800&family=Nunito:wght@500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
   </head>
   <body>
     <div id="viewport"></div>
 
     <div class="hud-panel hud-top-left">
-      <div class="brand">
-        Arduino 3D Sim<span class="brand-sub">MVP</span>
+      <div class="brand" id="brand-slot">
+        <span class="brand-logo-wrap" id="brand-logo-wrap" aria-hidden="true">
+          <img id="brand-logo-img" class="brand-logo-img is-hidden" alt="Логотип школы" />
+          <svg
+            id="brand-logo-fallback"
+            class="brand-logo-fallback"
+            width="24"
+            height="24"
+            viewBox="0 0 24 24"
+            fill="none"
+            xmlns="http://www.w3.org/2000/svg"
+          >
+            <rect width="24" height="24" rx="7" fill="var(--brand-primary)" />
+            <rect x="6.5" y="6.5" width="11" height="11" rx="3" stroke="#FFFFFF" stroke-width="1.8" />
+            <circle cx="12" cy="12" r="2.6" fill="var(--brand-accent)" />
+            <path d="M9.5 4V6.5M14.5 4V6.5M9.5 17.5V20M14.5 17.5V20M4 9.5H6.5M4 14.5H6.5M17.5 9.5H20M17.5 14.5H20" stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round" />
+          </svg>
+        </span>
+        <span class="brand-name" id="brand-name">ArduinoLab</span>
       </div>
       <div class="divider"></div>
       <label class="toggle" title="Сделать корпус макетки полупрозрачным, чтобы видеть внутренние шины">
@@ -23,6 +46,9 @@
       </button>
       <button type="button" class="hud-btn hud-btn-theme" id="btn-theme-toggle" title="Переключить светлую / тёмную тему" aria-pressed="false">
         🌙
+      </button>
+      <button type="button" class="hud-btn hud-btn-presenter" id="btn-presenter-toggle" title="Режим преподавателя: крупный шрифт для Zoom/Meet и больше места для платы" aria-pressed="false">
+        🎓 Урок
       </button>
     </div>
 
@@ -46,6 +72,9 @@
         </button>
         <button type="button" class="hud-btn hud-btn-sound" id="btn-sound-toggle" title="Включить или выключить звук пищалки">
           🔊 Звук
+        </button>
+        <button type="button" class="hud-btn hud-btn-probe" id="btn-probe-toggle" title="Виртуальный мультиметр / щуп (V)" aria-pressed="false">
+          ⚡ Щуп
         </button>
         <div class="divider"></div>
         <button type="button" class="hud-btn hud-btn-icon" id="btn-undo" title="Отменить (Ctrl+Z)" disabled>
@@ -88,7 +117,8 @@
 
         <div class="burn-card is-hidden" id="burn-card">
           <button type="button" class="burn-card-close" id="btn-burn-close" aria-label="Закрыть">×</button>
-          <div class="burn-card-title">ОЙ, У ТЕБЯ СГОРЕЛ СВЕТОДИОД! 💀</div>
+          <div class="burn-card-icon" aria-hidden="true">💀</div>
+          <div class="burn-card-title">ОЙ, У ТЕБЯ СГОРЕЛ СВЕТОДИОД!</div>
           <div class="burn-card-body" id="burn-card-text"></div>
           <button type="button" class="hud-btn hud-btn-repair" id="btn-repair-card">
             🔧 Заменить сгоревшие детали
@@ -126,22 +156,47 @@
         <span class="code-status" id="code-status">Остановлен</span>
         <button type="button" class="code-close" id="btn-code-close" aria-label="Закрыть">×</button>
       </div>
+      <div class="code-mode-tabs" role="tablist" aria-label="Режим редактора кода">
+        <button type="button" class="code-mode-tab" data-code-mode="blocks" role="tab" aria-selected="false">
+          🧩 Блоки
+        </button>
+        <button type="button" class="code-mode-tab" data-code-mode="blocks_text" role="tab" aria-selected="false">
+          🧩+📝 Блоки + Текст
+        </button>
+        <button type="button" class="code-mode-tab is-active" data-code-mode="text" role="tab" aria-selected="true">
+          📝 Текст
+        </button>
+      </div>
+      <div class="code-detach-confirm is-hidden" id="code-detach-confirm">
+        <span>Перейти в режим «Текст»? Ручные правки C++ кода отвяжутся от блоков (как в Tinkercad).</span>
+        <div class="code-detach-actions">
+          <button type="button" class="hud-btn code-detach-yes" id="btn-detach-confirm">Перейти в Текст</button>
+          <button type="button" class="hud-btn" id="btn-detach-cancel">Остаться в блоках</button>
+        </div>
+      </div>
       <div class="code-toolbar">
         <select class="code-select" id="code-template-select" aria-label="Шаблон скетча"></select>
         <button type="button" class="hud-btn code-btn-run" id="btn-code-run">▶ Запустить код</button>
         <button type="button" class="hud-btn code-btn-stop" id="btn-code-stop" disabled>⏹ Стоп</button>
       </div>
-      <div class="code-editor-wrap">
-        <pre class="code-gutter" id="code-gutter" aria-hidden="true">1</pre>
-        <textarea
-          class="code-textarea"
-          id="code-editor"
-          spellcheck="false"
-          autocomplete="off"
-          autocorrect="off"
-          autocapitalize="off"
-          aria-label="Код скетча Arduino"
-        ></textarea>
+      <div class="code-workspace-split" id="code-workspace-split">
+        <div class="blockly-host is-hidden" id="blockly-host">
+          <div class="blockly-loading is-hidden" id="blockly-loading">Загрузка редактора блоков…</div>
+          <div class="blockly-canvas" id="blockly-canvas"></div>
+        </div>
+        <div class="code-editor-wrap" id="code-editor-wrap">
+          <span class="code-readonly-pill is-hidden" id="code-readonly-pill">Из блоков · только чтение</span>
+          <pre class="code-gutter" id="code-gutter" aria-hidden="true">1</pre>
+          <textarea
+            class="code-textarea"
+            id="code-editor"
+            spellcheck="false"
+            autocomplete="off"
+            autocorrect="off"
+            autocapitalize="off"
+            aria-label="Код скетча Arduino"
+          ></textarea>
+        </div>
       </div>
       <div class="code-error is-hidden" id="code-error"></div>
       <div class="serial-panel" id="serial-panel">
@@ -149,11 +204,23 @@
           <button type="button" class="serial-toggle-btn" id="btn-serial-toggle" aria-expanded="false">
             📟 Монитор порта ▸
           </button>
+          <div class="serial-mode-tabs" role="tablist" aria-label="Режим монитора порта">
+            <button type="button" class="serial-mode-tab is-active" id="btn-serial-mode-text" role="tab" aria-selected="true">
+              Текст
+            </button>
+            <button type="button" class="serial-mode-tab" id="btn-serial-mode-plot" role="tab" aria-selected="false">
+              📈 График
+            </button>
+          </div>
           <button type="button" class="hud-btn serial-clear-btn" id="btn-serial-clear">
             Очистить
           </button>
         </div>
         <pre class="serial-output is-hidden" id="serial-output"></pre>
+        <div class="serial-plot-wrap is-hidden" id="serial-plot-wrap">
+          <canvas class="serial-plot-canvas" id="serial-plot-canvas" width="340" height="128"></canvas>
+          <div class="serial-plot-meta" id="serial-plot-meta">Ожидание числовых данных (Serial.println)…</div>
+        </div>
       </div>
     </aside>
 
@@ -214,6 +281,17 @@
           <span class="slider-label">☀️ День</span>
           <span class="slider-readout" id="ldr-readout">7.1 кОм</span>
         </div>
+        <div class="slider-control is-hidden" id="hcsr04-controls">
+          <span class="slider-label">📏 Дистанция</span>
+          <input type="range" id="hcsr04-slider" min="2" max="400" step="1" value="100" />
+          <span class="slider-readout" id="hcsr04-readout">100 см</span>
+        </div>
+        <button type="button" class="hud-btn hud-btn-obstacle is-hidden" id="btn-obstacle-toggle">
+          🧱 Препятствие: Нет
+        </button>
+        <button type="button" class="hud-btn hud-btn-switch is-hidden" id="btn-switch-toggle">
+          🔀 Положение: 1
+        </button>
         <button type="button" class="hud-btn hud-btn-move is-hidden" id="btn-move" title="Переместить компонент (M)">
           ↔ Переместить
         </button>
@@ -226,7 +304,7 @@
 
       <div class="hud-panel hud-dock">
         <button type="button" class="hud-btn dock-btn" id="btn-led">
-          <span>Светодиод (LED)</span>
+          <span>LED</span>
         </button>
         <button type="button" class="hud-btn dock-btn" id="btn-resistor">
           <span>Резистор (220 Ω)</span>
@@ -241,17 +319,56 @@
           <span>Потенциометр</span>
         </button>
         <button type="button" class="hud-btn dock-btn" id="btn-ldr">
-          <span>Фоторезистор</span>
+          <span>LDR</span>
         </button>
         <button type="button" class="hud-btn dock-btn" id="btn-rgb">
           <span>RGB LED</span>
         </button>
+        <button type="button" class="hud-btn dock-btn" id="btn-servo">
+          <span>Серво SG90</span>
+        </button>
+        <button type="button" class="hud-btn dock-btn" id="btn-hcsr04">
+          <span>HC-SR04</span>
+        </button>
+        <button type="button" class="hud-btn dock-btn" id="btn-ir-rx">
+          <span>ИК-приёмник</span>
+        </button>
+        <button type="button" class="hud-btn dock-btn" id="btn-ir-obs">
+          <span>ИК-датчик</span>
+        </button>
+        <button type="button" class="hud-btn dock-btn" id="btn-lcd">
+          <span>LCD 1602</span>
+        </button>
+        <button type="button" class="hud-btn dock-btn" id="btn-bat9v">
+          <span>Батарейка 9V</span>
+        </button>
+        <button type="button" class="hud-btn dock-btn" id="btn-switch">
+          <span>Переключатель</span>
+        </button>
+        <button type="button" class="hud-btn dock-btn" id="btn-motor">
+          <span>DC-мотор</span>
+        </button>
+        <button type="button" class="hud-btn dock-btn" id="btn-npn">
+          <span>NPN</span>
+        </button>
+        <button type="button" class="hud-btn dock-btn" id="btn-neopixel">
+          <span>NeoPixel 8</span>
+        </button>
       </div>
+    </div>
+
+    <div class="hud-panel ir-remote-panel is-hidden" id="ir-remote-panel" aria-label="Виртуальный ИК-пульт">
+      <div class="ir-remote-header">
+        <span>📡 ИК-пульт</span>
+        <span class="ir-remote-last" id="ir-remote-last">—</span>
+      </div>
+      <div class="ir-remote-grid" id="ir-remote-grid"></div>
     </div>
 
     <div class="victory-backdrop is-hidden" id="victory-modal">
       <div class="victory-card">
         <button type="button" class="victory-close" id="btn-victory-close" aria-label="Закрыть">×</button>
+        <div class="victory-trophy" aria-hidden="true">🏆</div>
         <div class="victory-badge">🎉 Миссия выполнена!</div>
         <div class="victory-title" id="victory-title"></div>
         <div class="victory-text" id="victory-text"></div>

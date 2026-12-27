@@ -1,17 +1,27 @@
 import { CircuitGraph } from './CircuitGraph';
 import type {
+  Battery9vSimState,
   ButtonSimState,
   BuzzerSimState,
+  DcMotorSimState,
+  Hcsr04SimState,
+  IrObstacleSimState,
+  IrReceiverSimState,
+  Lcd1602SimState,
   LdrSimState,
   LedSimState,
   LedStatus,
   MnaSolveInput,
   MnaSolveResult,
+  NeoPixelSimState,
   PhysicsComponent,
   PhysicsLedColor,
   PotentiometerSimState,
   ResistorSimState,
   RgbLedSimState,
+  ServoSimState,
+  SlideSwitchSimState,
+  TransistorNpnSimState,
 } from './types';
 
 export const LED_VF_BY_COLOR: Record<PhysicsLedColor, number> = {
@@ -35,6 +45,15 @@ export const POT_TOTAL_OHMS = 10_000; // Ω
 export const POT_MIN_LEG_OHMS = 1.0; // Ω (avoid division by zero)
 export const LDR_DARK_OHMS = 100_000; // Ω (night)
 export const LDR_BRIGHT_OHMS = 500; // Ω (bright day)
+export const BATTERY_9V_VOLTAGE = 9.0; // V
+export const SWITCH_R_CLOSED = 0.05; // Ω
+export const SWITCH_R_OPEN = 10_000_000; // Ω
+export const DC_MOTOR_OHMS = 50; // Ω
+export const DC_MOTOR_SPIN_THRESHOLD_MA = 20.0; // mA
+export const NPN_VBE_THRESHOLD = 0.65; // V
+export const NPN_R_BE_ON = 200; // Ω
+export const NPN_R_CE_ON = 0.5; // Ω
+export const NPN_R_CE_OFF = 10_000_000; // Ω
 export const SHORT_CIRCUIT_OHMS = 1.0; // Ω
 export const OVERHEAT_THRESHOLD_MA = 25.0;
 export const BURN_THRESHOLD_MA = 40.0;
@@ -46,6 +65,28 @@ const MAX_NONLINEAR_ITERS = 10;
 export function ldrResistanceFromLight(lightLevel: number): number {
   const t = Math.min(Math.max(Number.isFinite(lightLevel) ? lightLevel : 0.5, 0), 1);
   return LDR_DARK_OHMS * Math.pow(LDR_BRIGHT_OHMS / LDR_DARK_OHMS, t);
+}
+
+/**
+ * Looks up a pin voltage from the compact `pinVoltages` map returned by MnaSolver.
+ * Falls back to the canonical breadboard half-column (`hole_A<col>` / `hole_F<col>`)
+ * or power-rail (`rail_<code>_1`) representative key.
+ */
+export function lookupPinVoltage(pinVoltages: Record<string, number>, pinId: string): number {
+  if (pinId in pinVoltages) return pinVoltages[pinId];
+  const holeMatch = /^hole_([A-J])(\d+)$/.exec(pinId);
+  if (holeMatch) {
+    const row = holeMatch[1];
+    const col = holeMatch[2];
+    const rep = row <= 'E' ? `hole_A${col}` : `hole_F${col}`;
+    if (rep in pinVoltages) return pinVoltages[rep];
+  }
+  const railMatch = /^rail_(TP|TN|BP|BN)_(\d+)$/.exec(pinId);
+  if (railMatch) {
+    const rep = `rail_${railMatch[1]}_1`;
+    if (rep in pinVoltages) return pinVoltages[rep];
+  }
+  return 0;
 }
 
 interface VoltageSource {
@@ -282,6 +323,7 @@ function buildZeroResult(
     shortCircuitMessage,
     nodeVoltages: {},
     pinVoltages: {},
+    wireCurrentsMa: {},
     leds,
     resistors,
     buttons,
@@ -289,6 +331,16 @@ function buildZeroResult(
     potentiometers,
     ldrs,
     rgbLeds,
+    servos: {},
+    hcsr04s: {},
+    irReceivers: {},
+    irObstacles: {},
+    lcds: {},
+    batteries: {},
+    slideSwitches: {},
+    dcMotors: {},
+    transistors: {},
+    neoPixels: {},
   };
 }
 
@@ -307,6 +359,16 @@ export function solveCircuit(input: MnaSolveInput): MnaSolveResult {
   const potsInfo: PotEndpoint[] = [];
   const ldrsInfo: LdrEndpoint[] = [];
   const rgbsInfo: RgbEndpoint[] = [];
+  const servosInfo: Array<{ comp: PhysicsComponent; vccNet: string; gndNet: string; sigNet: string }> = [];
+  const hcsr04sInfo: Array<{ comp: PhysicsComponent; vccNet: string; gndNet: string; trigNet: string; echoNet: string; distanceCm: number }> = [];
+  const irRxInfo: Array<{ comp: PhysicsComponent; vccNet: string; gndNet: string; outNet: string }> = [];
+  const irObsInfo: Array<{ comp: PhysicsComponent; vccNet: string; gndNet: string; outNet: string; obstacleDetected: boolean }> = [];
+  const lcdsInfo: Array<{ comp: PhysicsComponent; vccNet: string; gndNet: string; sdaNet: string; sclNet: string }> = [];
+  const batteriesInfo: Array<{ comp: PhysicsComponent; posNet: string; negNet: string; selfShorted: boolean }> = [];
+  const switchesInfo: Array<{ comp: PhysicsComponent; leg1Net: string; commonNet: string; leg2Net: string; position: 0 | 1 }> = [];
+  const motorsInfo: Array<{ comp: PhysicsComponent; net1: string; net2: string; selfShorted: boolean }> = [];
+  const npnsInfo: Array<{ comp: PhysicsComponent; eNet: string; bNet: string; cNet: string }> = [];
+  const neoPixelsInfo: Array<{ comp: PhysicsComponent; vccNet: string; dinNet: string; gndNet: string }> = [];
   const allDiodes: DiodeEndpoint[] = [];
 
   for (const comp of input.components) {
@@ -405,11 +467,110 @@ export function solveCircuit(input: MnaSolveInput): MnaSolveResult {
         resistanceOhms: ldrResistanceFromLight(lightLevel),
         selfShorted: net1 === net2,
       });
+    } else if (comp.kind === 'servo') {
+      servosInfo.push({
+        comp,
+        vccNet: graph.find(comp.pins.leg_vcc ?? ''),
+        gndNet: graph.find(comp.pins.leg_gnd ?? ''),
+        sigNet: graph.find(comp.pins.leg_sig ?? ''),
+      });
+    } else if (comp.kind === 'hcsr04') {
+      hcsr04sInfo.push({
+        comp,
+        vccNet: graph.find(comp.pins.leg_vcc ?? ''),
+        gndNet: graph.find(comp.pins.leg_gnd ?? ''),
+        trigNet: graph.find(comp.pins.leg_trig ?? ''),
+        echoNet: graph.find(comp.pins.leg_echo ?? ''),
+        distanceCm: Math.min(Math.max(comp.distanceCm ?? 100, 2), 400),
+      });
+    } else if (comp.kind === 'ir_receiver') {
+      irRxInfo.push({
+        comp,
+        vccNet: graph.find(comp.pins.leg_vcc ?? ''),
+        gndNet: graph.find(comp.pins.leg_gnd ?? ''),
+        outNet: graph.find(comp.pins.leg_out ?? ''),
+      });
+    } else if (comp.kind === 'ir_obstacle') {
+      irObsInfo.push({
+        comp,
+        vccNet: graph.find(comp.pins.leg_vcc ?? ''),
+        gndNet: graph.find(comp.pins.leg_gnd ?? ''),
+        outNet: graph.find(comp.pins.leg_out ?? ''),
+        obstacleDetected: Boolean(comp.obstacleDetected),
+      });
+    } else if (comp.kind === 'lcd1602') {
+      lcdsInfo.push({
+        comp,
+        vccNet: graph.find(comp.pins.leg_vcc ?? ''),
+        gndNet: graph.find(comp.pins.leg_gnd ?? ''),
+        sdaNet: graph.find(comp.pins.leg_sda ?? ''),
+        sclNet: graph.find(comp.pins.leg_scl ?? ''),
+      });
+    } else if (comp.kind === 'battery_9v') {
+      const posNet = graph.find(comp.pins.leg_pos ?? '');
+      const negNet = graph.find(comp.pins.leg_neg ?? '');
+      batteriesInfo.push({ comp, posNet, negNet, selfShorted: posNet === negNet });
+    } else if (comp.kind === 'slide_switch') {
+      switchesInfo.push({
+        comp,
+        leg1Net: graph.find(comp.pins.leg_1 ?? ''),
+        commonNet: graph.find(comp.pins.leg_common ?? ''),
+        leg2Net: graph.find(comp.pins.leg_2 ?? ''),
+        position: comp.switchPosition === 1 ? 1 : 0,
+      });
+    } else if (comp.kind === 'dc_motor') {
+      const net1 = graph.find(comp.pins.leg_1 ?? '');
+      const net2 = graph.find(comp.pins.leg_2 ?? '');
+      motorsInfo.push({ comp, net1, net2, selfShorted: net1 === net2 });
+    } else if (comp.kind === 'transistor_npn') {
+      npnsInfo.push({
+        comp,
+        eNet: graph.find(comp.pins.leg_e ?? ''),
+        bNet: graph.find(comp.pins.leg_b ?? ''),
+        cNet: graph.find(comp.pins.leg_c ?? ''),
+      });
+    } else if (comp.kind === 'neopixel_8') {
+      neoPixelsInfo.push({
+        comp,
+        vccNet: graph.find(comp.pins.leg_vcc ?? ''),
+        dinNet: graph.find(comp.pins.leg_din ?? ''),
+        gndNet: graph.find(comp.pins.leg_gnd ?? ''),
+      });
     }
   }
 
-  const zero = (sc: boolean, msg?: string) =>
-    buildZeroResult(
+  const emptyWave3 = () => {
+    const servos: Record<string, ServoSimState> = {};
+    for (const s of servosInfo) servos[s.comp.id] = { id: s.comp.id, powered: false, angle: 0 };
+    const hcsr04s: Record<string, Hcsr04SimState> = {};
+    for (const h of hcsr04sInfo) hcsr04s[h.comp.id] = { id: h.comp.id, powered: false, distanceCm: h.distanceCm };
+    const irReceivers: Record<string, IrReceiverSimState> = {};
+    for (const r of irRxInfo) irReceivers[r.comp.id] = { id: r.comp.id, powered: false };
+    const irObstacles: Record<string, IrObstacleSimState> = {};
+    for (const o of irObsInfo) irObstacles[o.comp.id] = { id: o.comp.id, powered: false, obstacleDetected: o.obstacleDetected, outputHigh: false, outVoltage: 0 };
+    const lcds: Record<string, Lcd1602SimState> = {};
+    for (const l of lcdsInfo) lcds[l.comp.id] = { id: l.comp.id, powered: false, i2cConnected: false, backlight: false, lines: ['                ', '                '] };
+    const batteries: Record<string, Battery9vSimState> = {};
+    for (const b of batteriesInfo) batteries[b.comp.id] = { id: b.comp.id, voltage: BATTERY_9V_VOLTAGE, currentMa: 0, selfShorted: b.selfShorted };
+    const slideSwitches: Record<string, SlideSwitchSimState> = {};
+    for (const s of switchesInfo) slideSwitches[s.comp.id] = { id: s.comp.id, position: s.position, currentMa: 0 };
+    const dcMotors: Record<string, DcMotorSimState> = {};
+    for (const m of motorsInfo) dcMotors[m.comp.id] = { id: m.comp.id, currentMa: 0, voltageDrop: 0, spinning: false, speedNorm: 0, selfShorted: m.selfShorted };
+    const transistors: Record<string, TransistorNpnSimState> = {};
+    for (const t of npnsInfo) transistors[t.comp.id] = { id: t.comp.id, conducting: false, vbe: 0, vce: 0, baseCurrentMa: 0, collectorCurrentMa: 0 };
+    const neoPixels: Record<string, NeoPixelSimState> = {};
+    for (const n of neoPixelsInfo) {
+      neoPixels[n.comp.id] = {
+        id: n.comp.id,
+        powered: false,
+        pixels: Array.from({ length: 8 }, () => [0, 0, 0] as [number, number, number]),
+      };
+    }
+    return { servos, hcsr04s, irReceivers, irObstacles, lcds, batteries, slideSwitches, dcMotors, transistors, neoPixels };
+  };
+
+  const zero = (sc: boolean, msg?: string): MnaSolveResult => ({
+    ...buildZeroResult(
       ledsInfo,
       resistorsInfo,
       buttonsInfo,
@@ -419,7 +580,9 @@ export function solveCircuit(input: MnaSolveInput): MnaSolveResult {
       rgbsInfo,
       sc,
       msg,
-    );
+    ),
+    ...emptyWave3(),
+  });
 
   if (!input.powered) return zero(false);
 
@@ -496,11 +659,42 @@ export function solveCircuit(input: MnaSolveInput): MnaSolveResult {
     activeSources.push(src);
   }
 
+  // Check 9V battery shorts and conflicts with grounded Arduino rails
+  const activeBatteries: Array<{ comp: PhysicsComponent; posNet: string; negNet: string; selfShorted: boolean }> = [];
+  const seenBatteryPairs = new Set<string>();
+  for (const b of batteriesInfo) {
+    if (b.selfShorted) {
+      return zero(true, 'Короткое замыкание: + и − батарейки 9V соединены напрямую!');
+    }
+    if (b.negNet === gndNet) {
+      const existing = netVoltageMap.get(b.posNet);
+      if (existing && Math.abs(existing.voltage - BATTERY_9V_VOLTAGE) > 0.01) {
+        return zero(true, `Короткое замыкание: батарейка 9V конфликтует с ${existing.label}!`);
+      }
+      if (existing) continue;
+    } else if (b.posNet === gndNet) {
+      const existing = netVoltageMap.get(b.negNet);
+      if (existing && Math.abs(existing.voltage + BATTERY_9V_VOLTAGE) > 0.01) {
+        return zero(true, `Короткое замыкание: батарейка 9V конфликтует с ${existing.label}!`);
+      }
+      if (existing) continue;
+    }
+    const revKey = `${b.negNet}|${b.posNet}`;
+    if (seenBatteryPairs.has(revKey)) {
+      return zero(true, 'Короткое замыкание: две батарейки 9V включены навстречу!');
+    }
+    const fwdKey = `${b.posNet}|${b.negNet}`;
+    if (seenBatteryPairs.has(fwdKey)) continue;
+    seenBatteryPairs.add(fwdKey);
+    activeBatteries.push(b);
+  }
+
   const netToIndex = new Map<string, number>();
   const reg = (net: string) => {
     if (net !== gndNet && !netToIndex.has(net)) netToIndex.set(net, netToIndex.size);
   };
   for (const src of activeSources) reg(src.net);
+  for (const b of activeBatteries) { reg(b.posNet); reg(b.negNet); }
   for (const net of pullupNets) reg(net);
   for (const r of resistorsInfo) { reg(r.netA); reg(r.netB); }
   for (const b of buttonsInfo) { reg(b.net1); reg(b.net2); }
@@ -508,18 +702,30 @@ export function solveCircuit(input: MnaSolveInput): MnaSolveResult {
   for (const p of potsInfo) { reg(p.leftNet); reg(p.wiperNet); reg(p.rightNet); }
   for (const l of ldrsInfo) { reg(l.net1); reg(l.net2); }
   for (const d of allDiodes) { reg(d.anodeNet); reg(d.cathodeNet); }
+  for (const s of servosInfo) { reg(s.vccNet); reg(s.gndNet); reg(s.sigNet); }
+  for (const h of hcsr04sInfo) { reg(h.vccNet); reg(h.gndNet); reg(h.trigNet); reg(h.echoNet); }
+  for (const r of irRxInfo) { reg(r.vccNet); reg(r.gndNet); reg(r.outNet); }
+  for (const o of irObsInfo) { reg(o.vccNet); reg(o.gndNet); reg(o.outNet); }
+  for (const l of lcdsInfo) { reg(l.vccNet); reg(l.gndNet); reg(l.sdaNet); reg(l.sclNet); }
+  for (const sw of switchesInfo) { reg(sw.leg1Net); reg(sw.commonNet); reg(sw.leg2Net); }
+  for (const m of motorsInfo) { reg(m.net1); reg(m.net2); }
+  for (const t of npnsInfo) { reg(t.eNet); reg(t.bNet); reg(t.cNet); }
+  for (const n of neoPixelsInfo) { reg(n.vccNet); reg(n.dinNet); reg(n.gndNet); }
   for (let i = 0; i <= 13; i++) reg(graph.find(`pin_D${i}`));
   for (let i = 0; i <= 5; i++) reg(graph.find(`pin_A${i}`));
 
   const numNodes = netToIndex.size;
   const numSources = activeSources.length;
-  const dim = numNodes + numSources;
+  const numBatteries = activeBatteries.length;
+  const dim = numNodes + numSources + numBatteries;
   if (dim === 0) return zero(false);
 
   const diodeOn = new Map<string, boolean>();
   for (const d of allDiodes) diodeOn.set(d.key, false);
   const buzzerOn = new Map<string, boolean>();
   for (const bz of buzzersInfo) buzzerOn.set(bz.comp.id, false);
+  const npnOn = new Map<string, boolean>();
+  for (const t of npnsInfo) npnOn.set(t.comp.id, false);
 
   const stampG = (A: number[][], i: number | undefined, j: number | undefined, g: number) => {
     if (i !== undefined) A[i][i] += g;
@@ -563,6 +769,57 @@ export function solveCircuit(input: MnaSolveInput): MnaSolveResult {
     for (const l of ldrsInfo) {
       if (!l.selfShorted) stampG(A, netToIndex.get(l.net1), netToIndex.get(l.net2), 1 / l.resistanceOhms);
     }
+    // Light 10 kΩ quiescent loads for Wave 3 modules so floating rails evaluate cleanly as unpowered
+    const gModule = 1 / 10_000;
+    for (const s of servosInfo) if (s.vccNet !== s.gndNet) stampG(A, netToIndex.get(s.vccNet), netToIndex.get(s.gndNet), gModule);
+    for (const h of hcsr04sInfo) if (h.vccNet !== h.gndNet) stampG(A, netToIndex.get(h.vccNet), netToIndex.get(h.gndNet), gModule);
+    for (const r of irRxInfo) if (r.vccNet !== r.gndNet) stampG(A, netToIndex.get(r.vccNet), netToIndex.get(r.gndNet), gModule);
+    for (const l of lcdsInfo) if (l.vccNet !== l.gndNet) stampG(A, netToIndex.get(l.vccNet), netToIndex.get(l.gndNet), gModule);
+    for (const n of neoPixelsInfo) if (n.vccNet !== n.gndNet) stampG(A, netToIndex.get(n.vccNet), netToIndex.get(n.gndNet), gModule);
+
+    // Wave 4: SPDT slide switches, DC motors, NPN transistor switches
+    for (const sw of switchesInfo) {
+      const r1 = sw.position === 0 ? SWITCH_R_CLOSED : SWITCH_R_OPEN;
+      const r2 = sw.position === 1 ? SWITCH_R_CLOSED : SWITCH_R_OPEN;
+      if (sw.commonNet !== sw.leg1Net) stampG(A, netToIndex.get(sw.commonNet), netToIndex.get(sw.leg1Net), 1 / r1);
+      if (sw.commonNet !== sw.leg2Net) stampG(A, netToIndex.get(sw.commonNet), netToIndex.get(sw.leg2Net), 1 / r2);
+    }
+    for (const m of motorsInfo) {
+      if (!m.selfShorted) stampG(A, netToIndex.get(m.net1), netToIndex.get(m.net2), 1 / DC_MOTOR_OHMS);
+    }
+    for (const t of npnsInfo) {
+      const ib = netToIndex.get(t.bNet);
+      const ie = netToIndex.get(t.eNet);
+      const ic = netToIndex.get(t.cNet);
+      if (npnOn.get(t.comp.id)) {
+        if (t.bNet !== t.eNet) {
+          const gBe = 1 / NPN_R_BE_ON;
+          const iEq = NPN_VBE_THRESHOLD / NPN_R_BE_ON;
+          stampG(A, ib, ie, gBe);
+          if (ib !== undefined) z[ib] += iEq;
+          if (ie !== undefined) z[ie] -= iEq;
+        }
+        if (t.cNet !== t.eNet) {
+          stampG(A, ic, ie, 1 / NPN_R_CE_ON);
+        }
+      } else {
+        if (t.bNet !== t.eNet) stampG(A, ib, ie, G_OFF);
+        if (t.cNet !== t.eNet) stampG(A, ic, ie, 1 / NPN_R_CE_OFF);
+      }
+    }
+    const vcc5vNetForObs = graph.find('pin_5V');
+    for (const o of irObsInfo) {
+      if (o.vccNet !== o.gndNet) stampG(A, netToIndex.get(o.vccNet), netToIndex.get(o.gndNet), gModule);
+      if (o.vccNet === vcc5vNetForObs && o.gndNet === gndNet) {
+        const outIdx = netToIndex.get(o.outNet);
+        if (outIdx !== undefined) {
+          const gOut = 1 / 100;
+          const vOut = o.obstacleDetected ? 0.0 : 5.0;
+          A[outIdx][outIdx] += gOut;
+          z[outIdx] += vOut * gOut;
+        }
+      }
+    }
     for (const bz of buzzersInfo) {
       if (bz.selfShorted) continue;
       stampG(
@@ -596,6 +853,22 @@ export function solveCircuit(input: MnaSolveInput): MnaSolveResult {
       z[row] = src.voltage;
     }
 
+    for (let k = 0; k < numBatteries; k++) {
+      const bat = activeBatteries[k];
+      const row = numNodes + numSources + k;
+      const ip = netToIndex.get(bat.posNet);
+      const in_ = netToIndex.get(bat.negNet);
+      if (ip !== undefined) {
+        A[ip][row] += 1;
+        A[row][ip] += 1;
+      }
+      if (in_ !== undefined) {
+        A[in_][row] -= 1;
+        A[row][in_] -= 1;
+      }
+      z[row] = BATTERY_9V_VOLTAGE;
+    }
+
     solution = solveLinearSystem(A, z);
     if (!solution) return zero(false);
 
@@ -624,6 +897,18 @@ export function solveCircuit(input: MnaSolveInput): MnaSolveResult {
         changed = true;
       }
     }
+    for (const t of npnsInfo) {
+      if (t.bNet === t.eNet) continue;
+      const vbe = voltageOf(solution, t.bNet) - voltageOf(solution, t.eNet);
+      const isOn = npnOn.get(t.comp.id) ?? false;
+      if (!isOn && vbe > NPN_VBE_THRESHOLD) {
+        npnOn.set(t.comp.id, true);
+        changed = true;
+      } else if (isOn && (vbe - NPN_VBE_THRESHOLD) / NPN_R_BE_ON <= 1e-6) {
+        npnOn.set(t.comp.id, false);
+        changed = true;
+      }
+    }
 
     if (!changed) break;
   }
@@ -638,11 +923,20 @@ export function solveCircuit(input: MnaSolveInput): MnaSolveResult {
       return zero(true, `Короткое замыкание на ${src.label} (ток ${(iSrc * 1000).toFixed(0)} мА, R < 1 Ω)!`);
     }
   }
+  for (let k = 0; k < numBatteries; k++) {
+    const iBat = Math.abs(solution[numNodes + numSources + k]);
+    if (iBat > BATTERY_9V_VOLTAGE / SHORT_CIRCUIT_OHMS) {
+      return zero(true, `Короткое замыкание на батарейке 9V (ток ${(iBat * 1000).toFixed(0)} мА, R < 1 Ω)!`);
+    }
+  }
 
   const nodeVoltages: Record<string, number> = { [gndNet]: 0 };
   for (const [net, idx] of netToIndex.entries()) nodeVoltages[net] = solution[idx];
 
   const pinVoltages: Record<string, number> = {};
+  for (const pid of ['pin_5V', 'pin_3V3', 'pin_VIN', 'pin_GND_1', 'pin_GND_2', 'pin_GND_3']) {
+    pinVoltages[pid] = voltageOf(solution, graph.find(pid));
+  }
   for (let i = 0; i <= 13; i++) {
     const pid = `pin_D${i}`;
     pinVoltages[pid] = voltageOf(solution, graph.find(pid));
@@ -650,6 +944,42 @@ export function solveCircuit(input: MnaSolveInput): MnaSolveResult {
   for (let i = 0; i <= 5; i++) {
     const pid = `pin_A${i}`;
     pinVoltages[pid] = voltageOf(solution, graph.find(pid));
+  }
+  for (let col = 1; col <= 30; col++) {
+    const topRep = `hole_A${col}`;
+    const botRep = `hole_F${col}`;
+    pinVoltages[topRep] = voltageOf(solution, graph.find(topRep));
+    pinVoltages[botRep] = voltageOf(solution, graph.find(botRep));
+  }
+  for (const rail of ['rail_TP_1', 'rail_TN_1', 'rail_BP_1', 'rail_BN_1']) {
+    pinVoltages[rail] = voltageOf(solution, graph.find(rail));
+  }
+
+  // Track branch current magnitudes per net & per voltage source to estimate wire currents
+  const netBranchAbsSumMa = new Map<string, number>();
+  const addNetBranch = (net: string, iMa: number) => {
+    if (iMa <= 0 || !Number.isFinite(iMa)) return;
+    netBranchAbsSumMa.set(net, (netBranchAbsSumMa.get(net) ?? 0) + iMa);
+  };
+  const sourceCurrentByPin = new Map<string, number>();
+  let gndNetReturnSignedMa = 0;
+  for (let k = 0; k < numSources; k++) {
+    const src = activeSources[k];
+    const signedOutMa = -solution[numNodes + k] * 1000;
+    const absMa = Math.abs(signedOutMa);
+    sourceCurrentByPin.set(src.pinId, absMa);
+    addNetBranch(src.net, absMa);
+    gndNetReturnSignedMa += signedOutMa;
+  }
+  addNetBranch(gndNet, Math.abs(gndNetReturnSignedMa));
+
+  const batteryCurrentById = new Map<string, number>();
+  for (let k = 0; k < numBatteries; k++) {
+    const bat = activeBatteries[k];
+    const iMa = Math.abs(solution[numNodes + numSources + k]) * 1000;
+    batteryCurrentById.set(bat.comp.id, iMa);
+    addNetBranch(bat.posNet, iMa);
+    addNetBranch(bat.negNet, iMa);
   }
 
   const evalDiode = (d: DiodeEndpoint): LedSimState => {
@@ -666,6 +996,10 @@ export function solveCircuit(input: MnaSolveInput): MnaSolveResult {
     }
     const isOn = !d.selfShorted && (diodeOn.get(d.key) ?? false);
     const currentMa = isOn ? Math.max(0, ((vd - d.vf) / d.rOn) * 1000) : 0;
+    if (isOn && currentMa > 0) {
+      addNetBranch(d.anodeNet, currentMa);
+      addNetBranch(d.cathodeNet, currentMa);
+    }
     const reversedPolarity = !d.selfShorted && !isOn && vd < -0.5;
     let status: LedStatus = 'OFF';
     if (currentMa >= OVERHEAT_THRESHOLD_MA) status = 'OVERHEAT';
@@ -710,6 +1044,8 @@ export function solveCircuit(input: MnaSolveInput): MnaSolveResult {
     }
     const vd = Math.abs(voltageOf(solution, r.netA) - voltageOf(solution, r.netB));
     const currentMa = (vd / r.resistanceOhms) * 1000;
+    addNetBranch(r.netA, currentMa);
+    addNetBranch(r.netB, currentMa);
     resistors[r.comp.id] = {
       id: r.comp.id,
       resistanceOhms: r.resistanceOhms,
@@ -727,10 +1063,13 @@ export function solveCircuit(input: MnaSolveInput): MnaSolveResult {
       continue;
     }
     const vd = Math.abs(voltageOf(solution, b.net1) - voltageOf(solution, b.net2));
+    const currentMa = (vd / b.resistanceOhms) * 1000;
+    addNetBranch(b.net1, currentMa);
+    addNetBranch(b.net2, currentMa);
     buttons[b.comp.id] = {
       id: b.comp.id,
       pressed: b.pressed,
-      currentMa: (vd / b.resistanceOhms) * 1000,
+      currentMa,
       selfShorted: false,
     };
   }
@@ -787,6 +1126,10 @@ export function solveCircuit(input: MnaSolveInput): MnaSolveResult {
     const vd = voltageOf(solution, bz.posNet) - voltageOf(solution, bz.negNet);
     const isOn = !bz.selfShorted && (buzzerOn.get(bz.comp.id) ?? false);
     const currentMa = isOn ? Math.max(0, (vd / BUZZER_R_ON) * 1000) : 0;
+    if (isOn && currentMa > 0) {
+      addNetBranch(bz.posNet, currentMa);
+      addNetBranch(bz.negNet, currentMa);
+    }
     const active = isOn && currentMa > BUZZER_ACTIVE_THRESHOLD_MA;
     buzzers[bz.comp.id] = {
       id: bz.comp.id,
@@ -801,12 +1144,23 @@ export function solveCircuit(input: MnaSolveInput): MnaSolveResult {
 
   const potentiometers: Record<string, PotentiometerSimState> = {};
   for (const p of potsInfo) {
+    const vWiper = voltageOf(solution, p.wiperNet);
+    if (p.leftNet !== p.wiperNet) {
+      const i1 = (Math.abs(voltageOf(solution, p.leftNet) - vWiper) / p.r1Ohms) * 1000;
+      addNetBranch(p.leftNet, i1);
+      addNetBranch(p.wiperNet, i1);
+    }
+    if (p.wiperNet !== p.rightNet) {
+      const i2 = (Math.abs(vWiper - voltageOf(solution, p.rightNet)) / p.r2Ohms) * 1000;
+      addNetBranch(p.wiperNet, i2);
+      addNetBranch(p.rightNet, i2);
+    }
     potentiometers[p.comp.id] = {
       id: p.comp.id,
       position: p.position,
       r1Ohms: p.r1Ohms,
       r2Ohms: p.r2Ohms,
-      wiperVoltage: voltageOf(solution, p.wiperNet),
+      wiperVoltage: vWiper,
     };
   }
 
@@ -815,13 +1169,231 @@ export function solveCircuit(input: MnaSolveInput): MnaSolveResult {
     const vd = l.selfShorted
       ? 0
       : Math.abs(voltageOf(solution, l.net1) - voltageOf(solution, l.net2));
+    const currentMa = l.selfShorted ? 0 : (vd / l.resistanceOhms) * 1000;
+    if (!l.selfShorted && currentMa > 0) {
+      addNetBranch(l.net1, currentMa);
+      addNetBranch(l.net2, currentMa);
+    }
     ldrs[l.comp.id] = {
       id: l.comp.id,
       lightLevel: l.lightLevel,
       resistanceOhms: l.resistanceOhms,
-      currentMa: l.selfShorted ? 0 : (vd / l.resistanceOhms) * 1000,
+      currentMa,
       voltageDrop: vd,
       selfShorted: l.selfShorted,
+    };
+  }
+
+  for (const net of pullupNets) {
+    const iPull = (Math.abs(5.0 - voltageOf(solution, net)) / 50_000) * 1000;
+    addNetBranch(net, iPull);
+  }
+  const addModLoad = (vccNet: string, gndN: string) => {
+    if (vccNet === gndN) return;
+    const iMod = (Math.abs(voltageOf(solution!, vccNet) - voltageOf(solution!, gndN)) / 10_000) * 1000;
+    addNetBranch(vccNet, iMod);
+    addNetBranch(gndN, iMod);
+  };
+  for (const s of servosInfo) addModLoad(s.vccNet, s.gndNet);
+  for (const h of hcsr04sInfo) addModLoad(h.vccNet, h.gndNet);
+  for (const r of irRxInfo) addModLoad(r.vccNet, r.gndNet);
+  for (const l of lcdsInfo) addModLoad(l.vccNet, l.gndNet);
+  for (const n of neoPixelsInfo) addModLoad(n.vccNet, n.gndNet);
+  for (const o of irObsInfo) {
+    addModLoad(o.vccNet, o.gndNet);
+    if (o.vccNet === rail5vNet && o.gndNet === gndNet) {
+      const vOut = o.obstacleDetected ? 0.0 : 5.0;
+      const iOut = (Math.abs(vOut - voltageOf(solution, o.outNet)) / 100) * 1000;
+      addNetBranch(o.outNet, iOut);
+    }
+  }
+
+  const batteries: Record<string, Battery9vSimState> = {};
+  for (const b of batteriesInfo) {
+    batteries[b.comp.id] = {
+      id: b.comp.id,
+      voltage: BATTERY_9V_VOLTAGE,
+      currentMa: batteryCurrentById.get(b.comp.id) ?? 0,
+      selfShorted: b.selfShorted,
+    };
+  }
+
+  const slideSwitches: Record<string, SlideSwitchSimState> = {};
+  for (const sw of switchesInfo) {
+    const activeNet = sw.position === 0 ? sw.leg1Net : sw.leg2Net;
+    const vd = sw.commonNet === activeNet
+      ? 0
+      : Math.abs(voltageOf(solution, sw.commonNet) - voltageOf(solution, activeNet));
+    const currentMa = sw.commonNet === activeNet ? 0 : (vd / SWITCH_R_CLOSED) * 1000;
+    if (currentMa > 0) {
+      addNetBranch(sw.commonNet, currentMa);
+      addNetBranch(activeNet, currentMa);
+    }
+    slideSwitches[sw.comp.id] = {
+      id: sw.comp.id,
+      position: sw.position,
+      currentMa,
+    };
+  }
+
+  const dcMotors: Record<string, DcMotorSimState> = {};
+  for (const m of motorsInfo) {
+    if (m.selfShorted) {
+      dcMotors[m.comp.id] = {
+        id: m.comp.id,
+        currentMa: 0,
+        voltageDrop: 0,
+        spinning: false,
+        speedNorm: 0,
+        selfShorted: true,
+      };
+      continue;
+    }
+    const vd = voltageOf(solution, m.net1) - voltageOf(solution, m.net2);
+    const currentMa = (vd / DC_MOTOR_OHMS) * 1000;
+    const absMa = Math.abs(currentMa);
+    if (absMa > 0) {
+      addNetBranch(m.net1, absMa);
+      addNetBranch(m.net2, absMa);
+    }
+    const spinning = absMa > DC_MOTOR_SPIN_THRESHOLD_MA;
+    dcMotors[m.comp.id] = {
+      id: m.comp.id,
+      currentMa,
+      voltageDrop: vd,
+      spinning,
+      speedNorm: spinning ? Math.max(-1.5, Math.min(1.5, currentMa / 180)) : 0,
+      selfShorted: false,
+    };
+  }
+
+  const transistors: Record<string, TransistorNpnSimState> = {};
+  for (const t of npnsInfo) {
+    const conducting = npnOn.get(t.comp.id) ?? false;
+    const vbe = voltageOf(solution, t.bNet) - voltageOf(solution, t.eNet);
+    const vce = voltageOf(solution, t.cNet) - voltageOf(solution, t.eNet);
+    const baseCurrentMa =
+      conducting && t.bNet !== t.eNet ? Math.max(0, ((vbe - NPN_VBE_THRESHOLD) / NPN_R_BE_ON) * 1000) : 0;
+    const collectorCurrentMa =
+      conducting && t.cNet !== t.eNet ? Math.max(0, (vce / NPN_R_CE_ON) * 1000) : 0;
+    if (baseCurrentMa > 0) {
+      addNetBranch(t.bNet, baseCurrentMa);
+      addNetBranch(t.eNet, baseCurrentMa);
+    }
+    if (collectorCurrentMa > 0) {
+      addNetBranch(t.cNet, collectorCurrentMa);
+      addNetBranch(t.eNet, collectorCurrentMa);
+    }
+    transistors[t.comp.id] = {
+      id: t.comp.id,
+      conducting,
+      vbe,
+      vce,
+      baseCurrentMa,
+      collectorCurrentMa,
+    };
+  }
+
+  const wireCurrentsMa: Record<string, number> = {};
+  for (const wire of input.wires) {
+    if (sourceCurrentByPin.has(wire.fromPinId)) {
+      wireCurrentsMa[wire.id] = sourceCurrentByPin.get(wire.fromPinId)!;
+    } else if (sourceCurrentByPin.has(wire.toPinId)) {
+      wireCurrentsMa[wire.id] = sourceCurrentByPin.get(wire.toPinId)!;
+    } else {
+      const net = graph.find(wire.fromPinId);
+      wireCurrentsMa[wire.id] = (netBranchAbsSumMa.get(net) ?? 0) * 0.5;
+    }
+  }
+
+  const railSdaNet = graph.find('pin_A4');
+  const railSclNet = graph.find('pin_A5');
+  const findDigitalPinId = (net: string): string | undefined => {
+    for (let i = 0; i <= 13; i++) {
+      const pid = `pin_D${i}`;
+      if (graph.find(pid) === net) return pid;
+    }
+    return undefined;
+  };
+  const isModulePowered = (vccNet: string, gndN: string): boolean => {
+    const vVcc = voltageOf(solution!, vccNet);
+    const vGnd = voltageOf(solution!, gndN);
+    return vVcc - vGnd >= 4.0 && Math.abs(vGnd) < 0.5;
+  };
+
+  const servos: Record<string, ServoSimState> = {};
+  for (const s of servosInfo) {
+    const powered = isModulePowered(s.vccNet, s.gndNet);
+    const signalPinId = findDigitalPinId(s.sigNet);
+    const targetAngle = powered && signalPinId ? (input.servoAngles?.[signalPinId] ?? 0) : 0;
+    servos[s.comp.id] = { id: s.comp.id, powered, angle: targetAngle, signalPinId };
+  }
+
+  const hcsr04s: Record<string, Hcsr04SimState> = {};
+  for (const h of hcsr04sInfo) {
+    const powered = isModulePowered(h.vccNet, h.gndNet);
+    hcsr04s[h.comp.id] = {
+      id: h.comp.id,
+      powered,
+      distanceCm: h.distanceCm,
+      trigPinId: findDigitalPinId(h.trigNet),
+      echoPinId: findDigitalPinId(h.echoNet),
+    };
+  }
+
+  const irReceivers: Record<string, IrReceiverSimState> = {};
+  for (const r of irRxInfo) {
+    irReceivers[r.comp.id] = {
+      id: r.comp.id,
+      powered: isModulePowered(r.vccNet, r.gndNet),
+      outPinId: findDigitalPinId(r.outNet),
+    };
+  }
+
+  const irObstacles: Record<string, IrObstacleSimState> = {};
+  for (const o of irObsInfo) {
+    const powered = isModulePowered(o.vccNet, o.gndNet);
+    const outVoltage = powered ? voltageOf(solution, o.outNet) : 0;
+    irObstacles[o.comp.id] = {
+      id: o.comp.id,
+      powered,
+      obstacleDetected: o.obstacleDetected,
+      outputHigh: powered ? !o.obstacleDetected : false,
+      outVoltage,
+    };
+  }
+
+  const lcds: Record<string, Lcd1602SimState> = {};
+  const defaultLines: [string, string] = ['                ', '                '];
+  for (const l of lcdsInfo) {
+    const powered = isModulePowered(l.vccNet, l.gndNet);
+    const i2cConnected =
+      powered &&
+      l.sdaNet === railSdaNet &&
+      l.sclNet === railSclNet;
+    lcds[l.comp.id] = {
+      id: l.comp.id,
+      powered,
+      i2cConnected,
+      backlight: i2cConnected ? Boolean(input.lcdState?.backlight) : false,
+      lines: i2cConnected && input.lcdState ? [input.lcdState.lines[0], input.lcdState.lines[1]] : defaultLines,
+    };
+  }
+
+  const neoPixels: Record<string, NeoPixelSimState> = {};
+  for (const n of neoPixelsInfo) {
+    const powered = isModulePowered(n.vccNet, n.gndNet);
+    const dataPinId = findDigitalPinId(n.dinNet);
+    const srcBuf = powered && dataPinId ? input.neoPixelBuffers?.[dataPinId] : undefined;
+    const pixels: Array<[number, number, number]> = Array.from({ length: 8 }, (_, idx) => {
+      const p = srcBuf?.[idx];
+      return p ? [p[0], p[1], p[2]] : [0, 0, 0];
+    });
+    neoPixels[n.comp.id] = {
+      id: n.comp.id,
+      powered,
+      dataPinId,
+      pixels,
     };
   }
 
@@ -829,6 +1401,7 @@ export function solveCircuit(input: MnaSolveInput): MnaSolveResult {
     shortCircuit: false,
     nodeVoltages,
     pinVoltages,
+    wireCurrentsMa,
     leds,
     resistors,
     buttons,
@@ -836,5 +1409,15 @@ export function solveCircuit(input: MnaSolveInput): MnaSolveResult {
     potentiometers,
     ldrs,
     rgbLeds,
+    servos,
+    hcsr04s,
+    irReceivers,
+    irObstacles,
+    lcds,
+    batteries,
+    slideSwitches,
+    dcMotors,
+    transistors,
+    neoPixels,
   };
 }

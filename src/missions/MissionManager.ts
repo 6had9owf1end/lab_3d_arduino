@@ -258,13 +258,14 @@ export function buildDiagnosticHint(
 }
 
 export class MissionManager {
+  private missions: MissionConfig[] = [...MISSIONS];
   private mode: AppMode = 'mission';
   private currentIndex = 0;
   private readonly completedIds = new Set<string>();
   private hintLevel: 0 | 1 | 2 | 3 = 0;
 
   getAllMissions(): readonly MissionConfig[] {
-    return MISSIONS;
+    return this.missions;
   }
 
   getMode(): AppMode {
@@ -276,12 +277,38 @@ export class MissionManager {
     this.hintLevel = 0;
   }
 
+  loadExternalMission(mission: MissionConfig): void {
+    const normalized: MissionConfig = {
+      ...mission,
+      index: typeof mission.index === 'number' && Number.isFinite(mission.index) ? mission.index : 1,
+      description: mission.description ?? '',
+      allowedComponents: [...mission.allowedComponents],
+      allowedResistors: mission.allowedResistors ? [...mission.allowedResistors] : undefined,
+      hintLevel1: mission.hintLevel1 ?? 'Проверь соединения на макетной плате.',
+      hintHighlightPins: Array.isArray(mission.hintHighlightPins)
+        ? [...mission.hintHighlightPins]
+        : [],
+      preset: mission.preset
+        ? {
+            components: mission.preset.components.map((c) => ({ ...c })),
+            wires: mission.preset.wires.map((w) => ({ ...w })),
+            initialD13High: mission.preset.initialD13High,
+          }
+        : undefined,
+      victoryText: mission.victoryText ?? 'Отлично! Миссия выполнена.',
+    };
+    this.missions = [normalized];
+    this.currentIndex = 0;
+    this.mode = 'mission';
+    this.hintLevel = 0;
+  }
+
   getCurrentIndex(): number {
     return this.currentIndex;
   }
 
   getCurrentMission(): MissionConfig {
-    return MISSIONS[this.currentIndex];
+    return this.missions[this.currentIndex];
   }
 
   isCompleted(missionId: string): boolean {
@@ -293,21 +320,21 @@ export class MissionManager {
   }
 
   hasNextMission(): boolean {
-    return this.currentIndex < MISSIONS.length - 1;
+    return this.currentIndex < this.missions.length - 1;
   }
 
   selectMission(index: number): MissionConfig {
-    const safe = Math.min(Math.max(index, 0), MISSIONS.length - 1);
+    const safe = Math.min(Math.max(index, 0), this.missions.length - 1);
     this.currentIndex = safe;
     this.hintLevel = 0;
-    return MISSIONS[safe];
+    return this.missions[safe];
   }
 
   nextMission(): MissionConfig | null {
     if (!this.hasNextMission()) return null;
     this.currentIndex++;
     this.hintLevel = 0;
-    return MISSIONS[this.currentIndex];
+    return this.missions[this.currentIndex];
   }
 
   resetHint(): void {

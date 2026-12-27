@@ -1,5 +1,5 @@
 import type { EventBus } from '../core/EventBus';
-import type { DigitalPinMode } from './types';
+import type { DigitalPinMode, SimulationState } from './types';
 
 /**
  * Lightweight headless Arduino C++ sketch parser and non-blocking async runner.
@@ -121,6 +121,98 @@ void loop() {
   Serial.print(" -> PWM=");
   Serial.println(brightness);
   delay(250);
+}
+`,
+  },
+  {
+    id: 'barrier',
+    label: 'Шлагбаум (HC-SR04 + Серво)',
+    code: `#include <Servo.h>
+
+const int TRIG_PIN = 7;
+const int ECHO_PIN = 6;
+const int SERVO_PIN = 9;
+
+Servo gateServo;
+
+void setup() {
+  pinMode(TRIG_PIN, OUTPUT);
+  pinMode(ECHO_PIN, INPUT);
+  gateServo.attach(SERVO_PIN);
+  gateServo.write(0);
+  Serial.begin(9600);
+}
+
+void loop() {
+  digitalWrite(TRIG_PIN, LOW);
+  delayMicroseconds(2);
+  digitalWrite(TRIG_PIN, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(TRIG_PIN, LOW);
+
+  long duration = pulseIn(ECHO_PIN, HIGH);
+  int distance = duration / 58;
+  Serial.print("Дистанция: ");
+  Serial.println(distance);
+
+  if (distance > 0 && distance < 30) {
+    gateServo.write(90);
+  } else {
+    gateServo.write(0);
+  }
+  delay(350);
+}
+`,
+  },
+  {
+    id: 'lcd_smart',
+    label: 'Умный экран (LCD 1602)',
+    code: `#include <LiquidCrystal_I2C.h>
+
+LiquidCrystal_I2C lcd(0x27, 16, 2);
+int counter = 0;
+
+void setup() {
+  lcd.init();
+  lcd.backlight();
+  lcd.setCursor(0, 0);
+  lcd.print("Arduino 3D Lab");
+}
+
+void loop() {
+  lcd.setCursor(0, 1);
+  lcd.print("Count: ");
+  lcd.print(counter);
+  lcd.print("   ");
+  counter++;
+  delay(600);
+}
+`,
+  },
+  {
+    id: 'neopixel_rainbow',
+    label: 'NeoPixel 8 (D6)',
+    code: `#include <Adafruit_NeoPixel.h>
+
+const int NEO_PIN = 6;
+Adafruit_NeoPixel strip(8, NEO_PIN, NEO_GRB + NEO_KHZ800);
+int stepIdx = 0;
+
+void setup() {
+  strip.begin();
+  strip.clear();
+  strip.show();
+}
+
+void loop() {
+  strip.clear();
+  strip.setPixelColor(stepIdx, 255, 40, 20);
+  strip.setPixelColor((stepIdx + 2) % 8, 255, 190, 0);
+  strip.setPixelColor((stepIdx + 4) % 8, 0, 230, 110);
+  strip.setPixelColor((stepIdx + 6) % 8, 0, 140, 255);
+  strip.show();
+  stepIdx = (stepIdx + 1) % 8;
+  delay(220);
 }
 `,
   },
@@ -272,9 +364,19 @@ function tokenize(source: string): { tokens: Token[]; defines: Array<{ name: str
       continue;
     }
 
-    // Numbers
+    // Numbers (decimal & hex 0x..)
     if (/[0-9]/.test(ch)) {
       const start = i;
+      if (ch === '0' && (source[i + 1] === 'x' || source[i + 1] === 'X')) {
+        i += 2;
+        while (i < len && /[0-9a-fA-F]/.test(source[i])) i++;
+        const raw = source.slice(start, i);
+        if (raw.length <= 2) {
+          throw new ArduinoError(`некорректное hex-число «${raw}»`, line);
+        }
+        tokens.push({ kind: 'number', value: raw, line });
+        continue;
+      }
       while (i < len && /[0-9.]/.test(source[i])) i++;
       // Optional integer suffix like 1000UL
       while (i < len && /[uUlL]/.test(source[i])) i++;
@@ -367,7 +469,8 @@ type Expr =
   | { kind: 'unary'; op: string; expr: Expr; line: number }
   | { kind: 'binary'; op: string; left: Expr; right: Expr; line: number }
   | { kind: 'call'; name: string; args: Expr[]; line: number }
-  | { kind: 'memberCall'; object: string; method: string; args: Expr[]; line: number };
+  | { kind: 'memberCall'; object: string; method: string; args: Expr[]; line: number }
+  | { kind: 'memberProp'; path: string[]; line: number };
 
 type Stmt =
   | { kind: 'varDecl'; name: string; isConst: boolean; init?: Expr; line: number }
@@ -380,7 +483,7 @@ type Stmt =
   | { kind: 'while'; cond: Expr; body: Stmt; line: number }
   | { kind: 'break'; line: number }
   | { kind: 'continue'; line: number }
-  | { kind: 'return'; line: number }
+  | { kind: 'return'; value?: Expr; line: number }
   | { kind: 'empty'; line: number };
 
 interface FuncDecl {
@@ -390,8 +493,16 @@ interface FuncDecl {
   line: number;
 }
 
+export interface SketchObjectDecl {
+  className: 'Servo' | 'LiquidCrystal_I2C' | 'Adafruit_NeoPixel';
+  name: string;
+  args: Expr[];
+  line: number;
+}
+
 export interface ParsedSketch {
   globals: Array<{ name: string; isConst: boolean; init?: Expr; line: number }>;
+  objects: SketchObjectDecl[];
   defines: Array<{ name: string; value: number; line: number }>;
   functions: Map<string, FuncDecl>;
 }
@@ -462,8 +573,29 @@ class Parser {
     throw new ArduinoError('ожидался тип переменной (int, bool, long, byte)', ty.line);
   }
 
+  private isTypedFunctionStart(): boolean {
+    if (!this.isTypeStart()) return false;
+    let offset = 0;
+    if (this.peek(offset).kind === 'ident' && this.peek(offset).value === 'const') {
+      offset++;
+    }
+    if (this.peek(offset).kind === 'ident' && this.peek(offset).value === 'unsigned') {
+      offset++;
+      const next = this.peek(offset);
+      if (next.kind === 'ident' && TYPE_KEYWORDS.has(next.value) && next.value !== 'unsigned') {
+        offset++;
+      }
+    } else {
+      offset++;
+    }
+    const nameTok = this.peek(offset);
+    const openTok = this.peek(offset + 1);
+    return nameTok.kind === 'ident' && openTok.kind === 'punct' && openTok.value === '(';
+  }
+
   parseProgram(): Omit<ParsedSketch, 'defines'> {
     const globals: ParsedSketch['globals'] = [];
+    const objects: SketchObjectDecl[] = [];
     const functions = new Map<string, FuncDecl>();
 
     while (this.peek().kind !== 'eof') {
@@ -472,7 +604,44 @@ class Parser {
         functions.set(fn.name, fn);
         continue;
       }
+      if (
+        this.peek().kind === 'ident' &&
+        (this.peek().value === 'Servo' ||
+          this.peek().value === 'LiquidCrystal_I2C' ||
+          this.peek().value === 'Adafruit_NeoPixel')
+      ) {
+        const clsTok = this.advance();
+        const nameTok = this.expect('ident', undefined, `ожидалось имя объекта ${clsTok.value}`);
+        const ctorArgs: Expr[] = [];
+        if (this.match('op', '=')) {
+          this.expect('ident', clsTok.value, `ожидался конструктор ${clsTok.value}(...)`);
+        }
+        if (this.match('punct', '(')) {
+          if (!this.match('punct', ')')) {
+            while (true) {
+              ctorArgs.push(this.parseExpr());
+              if (this.match('punct', ',')) continue;
+              this.expect('punct', ')', 'ожидалась «)» после аргументов конструктора');
+              break;
+            }
+          }
+        }
+        this.expect('punct', ';', `ожидалась «;» после объявления ${clsTok.value}`);
+        objects.push({
+          className: clsTok.value as SketchObjectDecl['className'],
+          name: nameTok.value,
+          args: ctorArgs,
+          line: clsTok.line,
+        });
+        continue;
+      }
       if (this.isTypeStart()) {
+        if (this.isTypedFunctionStart()) {
+          const { line } = this.consumeType();
+          const fn = this.parseFunction(line);
+          functions.set(fn.name, fn);
+          continue;
+        }
         const decl = this.parseVarDecl(true);
         globals.push({
           name: decl.name,
@@ -493,7 +662,7 @@ class Parser {
       throw new ArduinoError('в скетче должна быть функция void setup() или void loop()', 1);
     }
 
-    return { globals, functions };
+    return { globals, objects, functions };
   }
 
   private parseFunction(line: number): FuncDecl {
@@ -557,8 +726,12 @@ class Parser {
       return { kind: 'continue', line: t.line };
     }
     if (this.match('ident', 'return')) {
+      if (this.match('punct', ';')) {
+        return { kind: 'return', line: t.line };
+      }
+      const value = this.parseExpr();
       this.expect('punct', ';', 'ожидалась «;» после return');
-      return { kind: 'return', line: t.line };
+      return { kind: 'return', value, line: t.line };
     }
 
     const simple = this.parseSimpleStmt();
@@ -768,18 +941,32 @@ class Parser {
     }
     if (this.match('ident')) {
       if (this.match('punct', '.')) {
-        const methodTok = this.expect('ident', undefined, 'ожидалось имя метода после «.»');
-        this.expect('punct', '(', 'ожидалась «(» после имени метода');
-        const args: Expr[] = [];
-        if (!this.match('punct', ')')) {
-          while (true) {
-            args.push(this.parseExpr());
-            if (this.match('punct', ',')) continue;
-            this.expect('punct', ')', 'ожидалась «)» после аргументов метода');
-            break;
+        const path: string[] = [t.value];
+        while (true) {
+          const memberTok = this.expect('ident', undefined, 'ожидалось имя поля или метода после «.»');
+          if (this.match('punct', '(')) {
+            const args: Expr[] = [];
+            if (!this.match('punct', ')')) {
+              while (true) {
+                args.push(this.parseExpr());
+                if (this.match('punct', ',')) continue;
+                this.expect('punct', ')', 'ожидалась «)» после аргументов метода');
+                break;
+              }
+            }
+            return {
+              kind: 'memberCall',
+              object: path.join('.'),
+              method: memberTok.value,
+              args,
+              line: t.line,
+            };
+          }
+          path.push(memberTok.value);
+          if (!this.match('punct', '.')) {
+            return { kind: 'memberProp', path, line: t.line };
           }
         }
-        return { kind: 'memberCall', object: t.value, method: methodTok.value, args, line: t.line };
       }
       if (this.match('punct', '(')) {
         const args: Expr[] = [];
@@ -827,6 +1014,10 @@ const BUILTIN_CONSTANTS: Record<string, number> = {
   OUTPUT: 1,
   INPUT_PULLUP: 2,
   LED_BUILTIN: 13,
+  NEO_GRB: 0,
+  NEO_RGB: 0,
+  NEO_KHZ800: 0,
+  NEO_KHZ400: 0,
   true: 1,
   false: 0,
 };
@@ -853,8 +1044,13 @@ export class ArduinoRunner {
   private readonly toneTimers = new Map<number, ReturnType<typeof setTimeout>>();
   private readonly pinStates = new Array<number>(20).fill(0);
   private latestPinVoltages: Record<string, number> = {};
+  private latestSimState: SimulationState | null = null;
   private hasSimVoltages = false;
+  private pendingIrCode: number | null = null;
+  private lastIrCommand = 0;
+  private readonly trigPulsedPins = new Set<string>();
   private readonly simUnsub: () => void;
+  private readonly irUnsub: () => void;
   private readonly statusListeners = new Set<(status: ArduinoRunnerStatus) => void>();
 
   constructor(
@@ -865,14 +1061,26 @@ export class ArduinoRunner {
     this.minLoopYieldMs = options?.minLoopYieldMs ?? 25;
     this.resetPinsOnStop = options?.resetPinsOnStop ?? true;
     this.simUnsub = eventBus.onSimulationStateChanged((st) => {
+      this.latestSimState = st;
       this.latestPinVoltages = st.pinVoltages;
       this.hasSimVoltages = true;
+    });
+    this.irUnsub = eventBus.onIrCode((ev) => {
+      const hasPoweredRx =
+        !this.latestSimState ||
+        Object.values(this.latestSimState.irReceivers).length === 0 ||
+        Object.values(this.latestSimState.irReceivers).some((r) => r.powered);
+      if (hasPoweredRx) {
+        this.pendingIrCode = ev.code;
+        this.lastIrCommand = ev.code;
+      }
     });
   }
 
   dispose(): void {
     this.stop(false);
     this.simUnsub();
+    this.irUnsub();
     this.statusListeners.clear();
   }
 
@@ -917,6 +1125,8 @@ export class ArduinoRunner {
     const token = ++this.runToken;
     this.running = true;
     this.pinStates.fill(0);
+    this.trigPulsedPins.clear();
+    this.pendingIrCode = null;
     this.emitStatus();
 
     // Reset all digital pins to INPUT/LOW before running setup()
@@ -1018,9 +1228,35 @@ export class ArduinoRunner {
       throw new ArduinoError(`неизвестная переменная или константа «${name}»`, line);
     };
 
+    const servoObjects = new Map<string, number | null>();
+    const lcdObjects = new Set<string>();
+    const neoPixelObjects = new Map<
+      string,
+      { pin: number; count: number; brightness: number; pixels: Array<[number, number, number]> }
+    >();
+    for (const obj of sketch.objects) {
+      if (obj.className === 'Servo') servoObjects.set(obj.name, null);
+      else if (obj.className === 'LiquidCrystal_I2C') lcdObjects.add(obj.name);
+      else if (obj.className === 'Adafruit_NeoPixel') {
+        neoPixelObjects.set(obj.name, {
+          pin: 6,
+          count: 8,
+          brightness: 255,
+          pixels: Array.from({ length: 8 }, () => [0, 0, 0] as [number, number, number]),
+        });
+      }
+    }
+
     const evalValue = async (expr: Expr, scope: Scope): Promise<number | string> => {
       if (token !== this.runToken) return 0;
       if (expr.kind === 'str') return expr.value;
+      if (expr.kind === 'memberProp') {
+        const joined = expr.path.join('.');
+        if (joined === 'IrReceiver.decodedIRData.command') {
+          return this.lastIrCommand;
+        }
+        throw new ArduinoError(`неизвестное свойство «${joined}»`, expr.line);
+      }
       if (expr.kind === 'memberCall') {
         const vals: Array<number | string> = [];
         for (const arg of expr.args) {
@@ -1040,6 +1276,123 @@ export class ArduinoRunner {
             return 0;
           }
         }
+        if (expr.object === 'IrReceiver') {
+          if (expr.method === 'begin' || expr.method === 'resume') {
+            return 0;
+          }
+          if (expr.method === 'decode') {
+            if (this.pendingIrCode !== null) {
+              this.lastIrCommand = this.pendingIrCode;
+              this.pendingIrCode = null;
+              return 1;
+            }
+            return 0;
+          }
+        }
+        if (servoObjects.has(expr.object)) {
+          if (expr.method === 'attach') {
+            if (vals.length < 1) throw new ArduinoError('Servo.attach ожидает номер пина', expr.line);
+            const pin = assertPin(asNum(vals[0], expr.line), expr.line);
+            servoObjects.set(expr.object, pin);
+            this.eventBus.emitDigitalPinMode({ pin, pinId: `pin_D${pin}`, mode: 'OUTPUT' });
+            return 0;
+          }
+          if (expr.method === 'write') {
+            const pin = servoObjects.get(expr.object);
+            if (pin === null || pin === undefined) {
+              throw new ArduinoError(`сначала вызовите ${expr.object}.attach(pin)`, expr.line);
+            }
+            const angle = Math.min(Math.max(asNum(vals[0] ?? 0, expr.line), 0), 180);
+            this.eventBus.emitServoWrite({ pin, pinId: `pin_D${pin}`, angle });
+            return 0;
+          }
+        }
+        if (lcdObjects.has(expr.object)) {
+          if (expr.method === 'init' || expr.method === 'begin') {
+            this.eventBus.emitLcdCommand({ type: 'init' });
+            return 0;
+          }
+          if (expr.method === 'backlight') {
+            this.eventBus.emitLcdCommand({ type: 'backlight', on: true });
+            return 0;
+          }
+          if (expr.method === 'noBacklight') {
+            this.eventBus.emitLcdCommand({ type: 'backlight', on: false });
+            return 0;
+          }
+          if (expr.method === 'clear') {
+            this.eventBus.emitLcdCommand({ type: 'clear' });
+            return 0;
+          }
+          if (expr.method === 'setCursor') {
+            const col = asNum(vals[0] ?? 0, expr.line);
+            const row = asNum(vals[1] ?? 0, expr.line);
+            this.eventBus.emitLcdCommand({ type: 'setCursor', col, row });
+            return 0;
+          }
+          if (expr.method === 'print') {
+            const text = vals.length > 0 ? String(vals[0]) : '';
+            this.eventBus.emitLcdCommand({ type: 'print', text });
+            return 0;
+          }
+        }
+        const neo = neoPixelObjects.get(expr.object);
+        if (neo) {
+          if (expr.method === 'begin') {
+            this.eventBus.emitDigitalPinMode({ pin: neo.pin, pinId: `pin_D${neo.pin}`, mode: 'OUTPUT' });
+            return 0;
+          }
+          if (expr.method === 'Color') {
+            const r = Math.round(Math.min(Math.max(asNum(vals[0] ?? 0, expr.line), 0), 255));
+            const g = Math.round(Math.min(Math.max(asNum(vals[1] ?? 0, expr.line), 0), 255));
+            const b = Math.round(Math.min(Math.max(asNum(vals[2] ?? 0, expr.line), 0), 255));
+            return (r << 16) | (g << 8) | b;
+          }
+          if (expr.method === 'setBrightness') {
+            neo.brightness = Math.round(Math.min(Math.max(asNum(vals[0] ?? 255, expr.line), 0), 255));
+            return 0;
+          }
+          if (expr.method === 'setPixelColor') {
+            const idx = Math.trunc(asNum(vals[0] ?? -1, expr.line));
+            if (idx >= 0 && idx < neo.pixels.length) {
+              if (vals.length >= 4) {
+                neo.pixels[idx] = [
+                  Math.round(Math.min(Math.max(asNum(vals[1], expr.line), 0), 255)),
+                  Math.round(Math.min(Math.max(asNum(vals[2], expr.line), 0), 255)),
+                  Math.round(Math.min(Math.max(asNum(vals[3], expr.line), 0), 255)),
+                ];
+              } else {
+                const packed = Math.trunc(asNum(vals[1] ?? 0, expr.line));
+                neo.pixels[idx] = [(packed >> 16) & 255, (packed >> 8) & 255, packed & 255];
+              }
+            }
+            return 0;
+          }
+          if (expr.method === 'clear') {
+            for (let i = 0; i < neo.pixels.length; i++) neo.pixels[i] = [0, 0, 0];
+            return 0;
+          }
+          if (expr.method === 'fill') {
+            const packed = Math.trunc(asNum(vals[0] ?? 0, expr.line));
+            const rgb: [number, number, number] = [(packed >> 16) & 255, (packed >> 8) & 255, packed & 255];
+            for (let i = 0; i < neo.pixels.length; i++) neo.pixels[i] = [rgb[0], rgb[1], rgb[2]];
+            return 0;
+          }
+          if (expr.method === 'show') {
+            const scale = neo.brightness / 255;
+            const scaled: Array<[number, number, number]> = neo.pixels.map((p) => [
+              Math.round(p[0] * scale),
+              Math.round(p[1] * scale),
+              Math.round(p[2] * scale),
+            ]);
+            this.eventBus.emitNeoPixelUpdate({
+              pin: neo.pin,
+              pinId: `pin_D${neo.pin}`,
+              pixels: scaled,
+            });
+            return 0;
+          }
+        }
         throw new ArduinoError(`неизвестный вызов «${expr.object}.${expr.method}()»`, expr.line);
       }
       return evalExpr(expr, scope);
@@ -1052,6 +1405,7 @@ export class ArduinoRunner {
           return expr.value;
         case 'str':
         case 'memberCall':
+        case 'memberProp':
           return asNum(await evalValue(expr, scope), expr.line);
         case 'ident':
           return lookupVar(scope, expr.name, expr.line).value;
@@ -1116,8 +1470,10 @@ export class ArduinoRunner {
             }
             const pin = assertPin(args[0], expr.line);
             const high = args[1] !== 0;
+            const pinId = `pin_D${pin}`;
+            if (high) this.trigPulsedPins.add(pinId);
             this.pinStates[pin] = high ? 1 : 0;
-            this.eventBus.emitDigitalWrite({ pin, pinId: `pin_D${pin}`, high });
+            this.eventBus.emitDigitalWrite({ pin, pinId, high });
             return 0;
           }
           if (expr.name === 'digitalRead') {
@@ -1228,6 +1584,52 @@ export class ArduinoRunner {
             await this.sleepCancelable(ms, token);
             return 0;
           }
+          if (expr.name === 'delayMicroseconds') {
+            const us = Math.max(0, args[0] ?? 0);
+            if (us >= 1000) {
+              await this.sleepCancelable((us / 1000) * this.timeScale, token);
+            }
+            return 0;
+          }
+          if (expr.name === 'pulseIn') {
+            if (args.length < 2) {
+              throw new ArduinoError('pulseIn ожидает (echoPin, HIGH)', expr.line);
+            }
+            const echoPin = assertPin(args[0], expr.line);
+            const echoPinId = `pin_D${echoPin}`;
+            if (this.latestSimState) {
+              for (const s of Object.values(this.latestSimState.hcsr04s)) {
+                if (
+                  s.powered &&
+                  s.echoPinId === echoPinId &&
+                  s.trigPinId &&
+                  this.trigPulsedPins.has(s.trigPinId)
+                ) {
+                  this.trigPulsedPins.delete(s.trigPinId);
+                  return Math.round(s.distanceCm * 58);
+                }
+              }
+            }
+            return 0;
+          }
+          if (expr.name === 'irRead') {
+            const pin = args.length >= 1 ? assertPin(args[0], expr.line) : -1;
+            const pinId = pin >= 0 ? `pin_D${pin}` : undefined;
+            if (this.pendingIrCode !== null) {
+              if (
+                !this.latestSimState ||
+                !pinId ||
+                Object.values(this.latestSimState.irReceivers).some(
+                  (r) => r.powered && (!r.outPinId || r.outPinId === pinId),
+                )
+              ) {
+                this.lastIrCommand = this.pendingIrCode;
+                this.pendingIrCode = null;
+                return this.lastIrCommand;
+              }
+            }
+            return 0;
+          }
           const fn = sketch.functions.get(expr.name);
           if (!fn) {
             throw new ArduinoError(`неизвестная функция «${expr.name}()»`, expr.line);
@@ -1242,8 +1644,9 @@ export class ArduinoRunner {
           fn.params.forEach((p, idx) => {
             fnScope.vars.set(p, { value: args[idx], isConst: false });
           });
-          await execBlock(fn.body, fnScope);
-          return 0;
+          const returnBox = { value: 0 };
+          await execBlock(fn.body, fnScope, returnBox);
+          return returnBox.value;
         }
       }
     };
@@ -1258,16 +1661,24 @@ export class ArduinoRunner {
       }
     };
 
-    const execBlock = async (stmts: Stmt[], scope: Scope): Promise<FlowSignal> => {
+    const execBlock = async (
+      stmts: Stmt[],
+      scope: Scope,
+      returnBox?: { value: number },
+    ): Promise<FlowSignal> => {
       for (const s of stmts) {
         if (token !== this.runToken) return 'return';
-        const sig = await execStmt(s, scope);
+        const sig = await execStmt(s, scope, returnBox);
         if (sig !== 'none') return sig;
       }
       return 'none';
     };
 
-    const execStmt = async (stmt: Stmt, scope: Scope): Promise<FlowSignal> => {
+    const execStmt = async (
+      stmt: Stmt,
+      scope: Scope,
+      returnBox?: { value: number },
+    ): Promise<FlowSignal> => {
       if (token !== this.runToken) return 'return';
       tickStep(stmt.line);
 
@@ -1308,26 +1719,26 @@ export class ArduinoRunner {
           return 'none';
         case 'block': {
           const child: Scope = { vars: new Map(), parent: scope };
-          return execBlock(stmt.body, child);
+          return execBlock(stmt.body, child, returnBox);
         }
         case 'if': {
           const cond = await evalExpr(stmt.cond, scope);
-          if (cond) return execStmt(stmt.thenBranch, scope);
-          if (stmt.elseBranch) return execStmt(stmt.elseBranch, scope);
+          if (cond) return execStmt(stmt.thenBranch, scope, returnBox);
+          if (stmt.elseBranch) return execStmt(stmt.elseBranch, scope, returnBox);
           return 'none';
         }
         case 'for': {
           const loopScope: Scope = { vars: new Map(), parent: scope };
-          if (stmt.init) await execStmt(stmt.init, loopScope);
+          if (stmt.init) await execStmt(stmt.init, loopScope, returnBox);
           while (token === this.runToken) {
             if (stmt.cond) {
               const condVal = await evalExpr(stmt.cond, loopScope);
               if (!condVal) break;
             }
-            const sig = await execStmt(stmt.body, loopScope);
+            const sig = await execStmt(stmt.body, loopScope, returnBox);
             if (sig === 'break') break;
             if (sig === 'return') return 'return';
-            if (stmt.update) await execStmt(stmt.update, loopScope);
+            if (stmt.update) await execStmt(stmt.update, loopScope, returnBox);
           }
           return 'none';
         }
@@ -1335,7 +1746,7 @@ export class ArduinoRunner {
           while (token === this.runToken) {
             const condVal = await evalExpr(stmt.cond, scope);
             if (!condVal) break;
-            const sig = await execStmt(stmt.body, scope);
+            const sig = await execStmt(stmt.body, scope, returnBox);
             if (sig === 'break') break;
             if (sig === 'return') return 'return';
           }
@@ -1346,6 +1757,10 @@ export class ArduinoRunner {
         case 'continue':
           return 'continue';
         case 'return':
+          if (stmt.value !== undefined) {
+            const val = await evalExpr(stmt.value, scope);
+            if (returnBox) returnBox.value = val;
+          }
           return 'return';
       }
     };
@@ -1355,6 +1770,16 @@ export class ArduinoRunner {
         if (token !== this.runToken) return;
         const val = g.init ? await evalExpr(g.init, globalScope) : 0;
         globalScope.vars.set(g.name, { value: val, isConst: g.isConst });
+      }
+
+      for (const obj of sketch.objects) {
+        if (obj.className === 'Adafruit_NeoPixel') {
+          const neo = neoPixelObjects.get(obj.name)!;
+          const count = obj.args.length >= 1 ? Math.max(1, Math.min(8, Math.trunc(await evalExpr(obj.args[0], globalScope)))) : 8;
+          const pin = obj.args.length >= 2 ? assertPin(await evalExpr(obj.args[1], globalScope), obj.line) : 6;
+          neo.count = count;
+          neo.pin = pin;
+        }
       }
 
       const setupFn = sketch.functions.get('setup');

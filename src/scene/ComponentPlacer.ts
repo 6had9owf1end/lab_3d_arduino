@@ -39,6 +39,21 @@ interface PlacedEntry {
   buttonCap?: THREE.Object3D;
   buttonCapRestY?: number;
   potKnob?: THREE.Object3D;
+  servoHorn?: THREE.Object3D;
+  servoCurrentAngle?: number;
+  servoTargetAngle?: number;
+  obstacleLedMat?: THREE.MeshStandardMaterial;
+  lcdCanvas?: HTMLCanvasElement;
+  lcdTexture?: THREE.CanvasTexture;
+  lcdMat?: THREE.MeshStandardMaterial;
+  lcdLastKey?: string;
+  switchSlider?: THREE.Object3D;
+  motorShaft?: THREE.Object3D;
+  motorSpeedNorm?: number;
+  neoPixelMats?: Array<THREE.MeshStandardMaterial | undefined>;
+  neoPixelGlows?: Array<{ sprite: THREE.Sprite; material: THREE.SpriteMaterial } | undefined>;
+  neoPixelPixels?: Array<[number, number, number]>;
+  neoPixelPowered?: boolean;
   glowSprite?: THREE.Sprite;
   glowMaterial?: THREE.SpriteMaterial;
 }
@@ -136,6 +151,8 @@ export class ComponentPlacer {
         this.applyLedVisual(entry, nowSec);
       } else if (entry.record.kind === 'rgb_led') {
         this.applyRgbVisual(entry, nowSec);
+      } else if (entry.record.kind === 'neopixel_8') {
+        this.applyNeoPixelVisual(entry);
       }
     }
   }
@@ -160,6 +177,10 @@ export class ComponentPlacer {
     return this.entries.get(id)?.record.kind === 'button';
   }
 
+  isSlideSwitch(id: string): boolean {
+    return this.entries.get(id)?.record.kind === 'slide_switch';
+  }
+
   getComponentWorldPosition(id: string): THREE.Vector3 | null {
     const entry = this.entries.get(id);
     if (!entry) return null;
@@ -177,6 +198,9 @@ export class ComponentPlacer {
     pressed?: boolean;
     potPosition?: number;
     lightLevel?: number;
+    distanceCm?: number;
+    obstacleDetected?: boolean;
+    switchPosition?: 0 | 1;
   } | null {
     if (!this.selectedId) return null;
     const entry = this.entries.get(this.selectedId);
@@ -199,6 +223,26 @@ export class ComponentPlacer {
       label = `Фоторезистор (LDR)`;
     } else if (rec.kind === 'rgb_led') {
       label = 'RGB LED (общий катод)';
+    } else if (rec.kind === 'servo') {
+      label = 'Сервопривод SG90';
+    } else if (rec.kind === 'hcsr04') {
+      label = `HC-SR04 · ${Math.round(rec.distanceCm ?? 100)} см`;
+    } else if (rec.kind === 'ir_receiver') {
+      label = 'ИК-приёмник VS1838B';
+    } else if (rec.kind === 'ir_obstacle') {
+      label = rec.obstacleDetected ? 'ИК-датчик: ПРЕПЯТСТВИЕ' : 'ИК-датчик: чисто';
+    } else if (rec.kind === 'lcd1602') {
+      label = 'LCD 1602 (I2C 0x27)';
+    } else if (rec.kind === 'battery_9v') {
+      label = 'Батарейка 9V (Крона)';
+    } else if (rec.kind === 'slide_switch') {
+      label = `Переключатель: поз. ${(rec.switchPosition ?? 0) + 1}`;
+    } else if (rec.kind === 'dc_motor') {
+      label = 'DC-моторчик (50 Ω)';
+    } else if (rec.kind === 'transistor_npn') {
+      label = 'NPN-транзистор (E-B-C)';
+    } else if (rec.kind === 'neopixel_8') {
+      label = 'NeoPixel 8 (WS2812B)';
     }
 
     return {
@@ -210,6 +254,9 @@ export class ComponentPlacer {
       pressed: rec.pressed,
       potPosition: rec.potPosition,
       lightLevel: rec.lightLevel,
+      distanceCm: rec.distanceCm,
+      obstacleDetected: rec.obstacleDetected,
+      switchPosition: rec.switchPosition,
     };
   }
 
@@ -318,6 +365,53 @@ export class ComponentPlacer {
     return true;
   }
 
+  setHcsr04Distance(id: string, distanceCm: number): boolean {
+    const entry = this.entries.get(id);
+    if (!entry || entry.record.kind !== 'hcsr04') return false;
+    const clamped = Math.min(Math.max(Number.isFinite(distanceCm) ? distanceCm : 100, 2), 400);
+    entry.record.distanceCm = clamped;
+    this.eventBus.emitComponentUpdated({
+      id: entry.record.id,
+      kind: 'hcsr04',
+      distanceCm: clamped,
+    });
+    return true;
+  }
+
+  setIrObstacleDetected(id: string, detected: boolean): boolean {
+    const entry = this.entries.get(id);
+    if (!entry || entry.record.kind !== 'ir_obstacle') return false;
+    entry.record.obstacleDetected = detected;
+    this.eventBus.emitComponentUpdated({
+      id: entry.record.id,
+      kind: 'ir_obstacle',
+      obstacleDetected: detected,
+    });
+    return true;
+  }
+
+  setSlideSwitchPosition(id: string, pos: 0 | 1): boolean {
+    const entry = this.entries.get(id);
+    if (!entry || entry.record.kind !== 'slide_switch') return false;
+    entry.record.switchPosition = pos;
+    if (entry.switchSlider) {
+      entry.switchSlider.position.x = pos === 0 ? -0.14 : 0.14;
+    }
+    this.eventBus.emitComponentUpdated({
+      id: entry.record.id,
+      kind: 'slide_switch',
+      switchPosition: pos,
+    });
+    return true;
+  }
+
+  toggleSlideSwitch(id: string): boolean {
+    const entry = this.entries.get(id);
+    if (!entry || entry.record.kind !== 'slide_switch') return false;
+    const next: 0 | 1 = entry.record.switchPosition === 1 ? 0 : 1;
+    return this.setSlideSwitchPosition(id, next);
+  }
+
   private getSpec(kind: ComponentKind): {
     template: THREE.Group;
     legsSpec: ComponentLegSpec;
@@ -338,6 +432,32 @@ export class ComponentPlacer {
         return { template: this.models.ldrTemplate, legsSpec: this.models.ldrLegs };
       case 'rgb_led':
         return { template: this.models.rgbLedTemplate, legsSpec: this.models.rgbLedLegs };
+      case 'servo':
+        return { template: this.models.servoTemplate, legsSpec: this.models.servoLegs };
+      case 'hcsr04':
+        return { template: this.models.hcsr04Template, legsSpec: this.models.hcsr04Legs };
+      case 'ir_receiver':
+        return {
+          template: this.models.irReceiverTemplate,
+          legsSpec: this.models.irReceiverLegs,
+        };
+      case 'ir_obstacle':
+        return {
+          template: this.models.irObstacleTemplate,
+          legsSpec: this.models.irObstacleLegs,
+        };
+      case 'lcd1602':
+        return { template: this.models.lcd1602Template, legsSpec: this.models.lcd1602Legs };
+      case 'battery_9v':
+        return { template: this.models.battery9vTemplate, legsSpec: this.models.battery9vLegs };
+      case 'slide_switch':
+        return { template: this.models.slideSwitchTemplate, legsSpec: this.models.slideSwitchLegs };
+      case 'dc_motor':
+        return { template: this.models.dcMotorTemplate, legsSpec: this.models.dcMotorLegs };
+      case 'transistor_npn':
+        return { template: this.models.transistorNpnTemplate, legsSpec: this.models.transistorNpnLegs };
+      case 'neopixel_8':
+        return { template: this.models.neoPixelTemplate, legsSpec: this.models.neoPixelLegs };
       default:
         return { template: this.models.resistorTemplate, legsSpec: this.models.resistorLegs };
     }
@@ -710,7 +830,21 @@ export class ComponentPlacer {
         pinNames = `+${a.displayName} ↔ −${c.displayName}`;
       } else if (kind === 'buzzer') {
         pinNames = `+${best.pinsByName.leg_pos.displayName} ↔ −${best.pinsByName.leg_neg.displayName}`;
-      } else if (kind === 'button' || kind === 'rgb_led' || kind === 'potentiometer') {
+      } else if (kind === 'battery_9v') {
+        pinNames = `+${best.pinsByName.leg_pos.displayName} ↔ −${best.pinsByName.leg_neg.displayName}`;
+      } else if (
+        kind === 'button' ||
+        kind === 'rgb_led' ||
+        kind === 'potentiometer' ||
+        kind === 'servo' ||
+        kind === 'hcsr04' ||
+        kind === 'ir_receiver' ||
+        kind === 'ir_obstacle' ||
+        kind === 'lcd1602' ||
+        kind === 'slide_switch' ||
+        kind === 'transistor_npn' ||
+        kind === 'neopixel_8'
+      ) {
         pinNames = best.pinsList.map((p) => p.displayName).join(' · ');
       } else {
         pinNames = `${best.pinsList[0].displayName} ↔ ${best.pinsList[1].displayName}`;
@@ -796,6 +930,9 @@ export class ComponentPlacer {
         ...(r.ledColor !== undefined ? { ledColor: r.ledColor } : {}),
         ...(r.potPosition !== undefined ? { potPosition: r.potPosition } : {}),
         ...(r.lightLevel !== undefined ? { lightLevel: r.lightLevel } : {}),
+        ...(r.distanceCm !== undefined ? { distanceCm: r.distanceCm } : {}),
+        ...(r.obstacleDetected !== undefined ? { obstacleDetected: r.obstacleDetected } : {}),
+        ...(r.switchPosition !== undefined ? { switchPosition: r.switchPosition } : {}),
       });
     }
     return list;
@@ -829,6 +966,9 @@ export class ComponentPlacer {
       saved.ledColor,
       saved.potPosition,
       saved.lightLevel,
+      saved.distanceCm,
+      saved.obstacleDetected,
+      saved.switchPosition,
     );
   }
 
@@ -841,6 +981,9 @@ export class ComponentPlacer {
     presetLedColor?: LedColorId,
     presetPotPosition?: number,
     presetLightLevel?: number,
+    presetDistanceCm?: number,
+    presetObstacleDetected?: boolean,
+    presetSwitchPosition?: 0 | 1,
   ): boolean {
     const { template } = this.getSpec(kind);
     const rotY = (rotDeg * Math.PI) / 180;
@@ -858,6 +1001,14 @@ export class ComponentPlacer {
       kind === 'ldr'
         ? Math.min(Math.max(presetLightLevel ?? 0.5, 0), 1)
         : undefined;
+    const distanceCm =
+      kind === 'hcsr04'
+        ? Math.min(Math.max(presetDistanceCm ?? 100, 2), 400)
+        : undefined;
+    const obstacleDetected =
+      kind === 'ir_obstacle' ? Boolean(presetObstacleDetected) : undefined;
+    const switchPosition: 0 | 1 | undefined =
+      kind === 'slide_switch' ? (presetSwitchPosition === 1 ? 1 : 0) : undefined;
 
     const id = `${kind}_${this.nextId++}`;
     const obj = template.clone(true);
@@ -876,6 +1027,15 @@ export class ComponentPlacer {
     let buttonCap: THREE.Object3D | undefined;
     let buttonCapRestY: number | undefined;
     let potKnob: THREE.Object3D | undefined;
+    let servoHorn: THREE.Object3D | undefined;
+    let obstacleLedMat: THREE.MeshStandardMaterial | undefined;
+    let lcdCanvas: HTMLCanvasElement | undefined;
+    let lcdTexture: THREE.CanvasTexture | undefined;
+    let lcdMat: THREE.MeshStandardMaterial | undefined;
+    let switchSlider: THREE.Object3D | undefined;
+    let motorShaft: THREE.Object3D | undefined;
+    const neoPixelMats: Array<THREE.MeshStandardMaterial | undefined> = [];
+    const neoPixelGlows: Array<{ sprite: THREE.Sprite; material: THREE.SpriteMaterial } | undefined> = [];
     let glowSprite: THREE.Sprite | undefined;
     let glowMaterial: THREE.SpriteMaterial | undefined;
 
@@ -889,20 +1049,44 @@ export class ComponentPlacer {
       } else if (kind === 'potentiometer' && child.name === 'pot_knob') {
         potKnob = child;
         child.rotation.y = THREE.MathUtils.degToRad(135 - (potPosition ?? 0.5) * 270);
+      } else if (kind === 'servo' && child.name === 'servo_horn') {
+        servoHorn = child;
+        child.rotation.y = 0;
+      } else if (kind === 'slide_switch' && child.name === 'switch_slider') {
+        switchSlider = child;
+        child.position.x = (switchPosition ?? 0) === 0 ? -0.14 : 0.14;
+      } else if (kind === 'dc_motor' && child.name === 'motor_shaft') {
+        motorShaft = child;
       }
 
       const mesh = child as THREE.Mesh;
       if (!mesh.isMesh) return;
 
+      const neoMatch =
+        kind === 'neopixel_8'
+          ? /^led_([0-7])$/.exec(mesh.name) ?? /^led_([0-7])$/.exec(mesh.parent?.name ?? '')
+          : null;
+      const neoIdx = neoMatch ? Number(neoMatch[1]) : -1;
+
       const isBulb =
         kind === 'led' && (mesh.name === 'led_bulb' || mesh.parent?.name === 'led_bulb');
       const isRgbBulb =
         kind === 'rgb_led' && (mesh.name === 'rgb_bulb' || mesh.parent?.name === 'rgb_bulb');
+      const isObstacleLed =
+        kind === 'ir_obstacle' && (mesh.name === 'obstacle_led' || mesh.parent?.name === 'obstacle_led');
+      const isLcdScreen =
+        kind === 'lcd1602' && (mesh.name === 'lcd_screen' || mesh.parent?.name === 'lcd_screen');
 
       if ((isBulb || isRgbBulb) && !glowSprite) {
         const attached = attachGlowToMesh(mesh, ledSpec?.glowHex ?? '#ffffff', 0.02);
         glowSprite = attached.sprite;
         glowMaterial = attached.material;
+      } else if (isObstacleLed && !glowSprite) {
+        const attached = attachGlowToMesh(mesh, '#22c55e', 0.04);
+        glowSprite = attached.sprite;
+        glowMaterial = attached.material;
+      } else if (neoIdx >= 0 && !neoPixelGlows[neoIdx]) {
+        neoPixelGlows[neoIdx] = attachGlowToMesh(mesh, '#ffffff', 0.05);
       }
 
       const cloneMat = (m: THREE.Material): THREE.MeshStandardMaterial => {
@@ -927,6 +1111,30 @@ export class ComponentPlacer {
             glowColor: new THREE.Color('#ffffff'),
             baseOpacity: cloned.opacity,
           });
+        } else if (isObstacleLed) {
+          cloned.color.set('#22c55e');
+          cloned.emissive.set('#22c55e');
+          cloned.emissiveIntensity = 0;
+          obstacleLedMat = cloned;
+        } else if (isLcdScreen) {
+          if (typeof document !== 'undefined') {
+            lcdCanvas = document.createElement('canvas');
+            lcdCanvas.width = 256;
+            lcdCanvas.height = 64;
+            lcdTexture = new THREE.CanvasTexture(lcdCanvas);
+            lcdTexture.flipY = false;
+            lcdTexture.colorSpace = THREE.SRGBColorSpace;
+            cloned.map = lcdTexture;
+          }
+          cloned.color.set('#ffffff');
+          cloned.emissive.set('#22c55e');
+          cloned.emissiveIntensity = 0;
+          lcdMat = cloned;
+        } else if (neoIdx >= 0) {
+          cloned.color.set('#cbd5e1');
+          cloned.emissive.set('#000000');
+          cloned.emissiveIntensity = 0;
+          neoPixelMats[neoIdx] = cloned;
         } else if (kind === 'resistor' && BAND_NAMES.has(cloned.name)) {
           bandMaterials.set(cloned.name, cloned);
         } else {
@@ -969,9 +1177,12 @@ export class ComponentPlacer {
       pressed,
       potPosition,
       lightLevel,
+      distanceCm,
+      obstacleDetected,
+      switchPosition,
     };
 
-    this.entries.set(id, {
+    const newEntry: PlacedEntry = {
       record,
       object3D: obj,
       materials,
@@ -982,9 +1193,26 @@ export class ComponentPlacer {
       buttonCap,
       buttonCapRestY,
       potKnob,
+      servoHorn,
+      servoCurrentAngle: 0,
+      servoTargetAngle: 0,
+      obstacleLedMat,
+      lcdCanvas,
+      lcdTexture,
+      lcdMat,
+      switchSlider,
+      motorShaft,
+      motorSpeedNorm: 0,
+      neoPixelMats: kind === 'neopixel_8' ? neoPixelMats : undefined,
+      neoPixelGlows: kind === 'neopixel_8' ? neoPixelGlows : undefined,
       glowSprite,
       glowMaterial,
-    });
+    };
+    this.entries.set(id, newEntry);
+
+    if (kind === 'lcd1602') {
+      this.redrawLcd(newEntry, false, ['                ', '                ']);
+    }
 
     this.eventBus.emitComponentPlaced({
       id,
@@ -996,6 +1224,9 @@ export class ComponentPlacer {
       pressed,
       potPosition,
       lightLevel,
+      distanceCm,
+      obstacleDetected,
+      switchPosition,
     });
 
     return true;
@@ -1011,6 +1242,10 @@ export class ComponentPlacer {
         mat.dispose();
       }
       entry.glowMaterial?.dispose();
+      entry.lcdTexture?.dispose();
+      if (entry.neoPixelGlows) {
+        for (const g of entry.neoPixelGlows) g?.material.dispose();
+      }
       for (const pinId of Object.values(entry.record.pins)) {
         this.pinRegistry.release(pinId);
       }
@@ -1038,39 +1273,176 @@ export class ComponentPlacer {
     return typeof compId === 'string' ? compId : null;
   }
 
+  private redrawLcd(entry: PlacedEntry, backlit: boolean, lines: [string, string]): void {
+    const key = `${backlit ? 1 : 0}|${lines[0]}|${lines[1]}`;
+    if (entry.lcdLastKey === key) return;
+    entry.lcdLastKey = key;
+
+    const canvas = entry.lcdCanvas;
+    const tex = entry.lcdTexture;
+    if (!canvas || !tex) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.fillStyle = backlit ? '#4ade80' : '#1f3a2e';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // Subtle pixel matrix grid hint
+    ctx.fillStyle = backlit ? 'rgba(15, 23, 42, 0.08)' : 'rgba(0, 0, 0, 0.14)';
+    for (let row = 0; row < 2; row++) {
+      for (let col = 0; col < 16; col++) {
+        ctx.fillRect(col * 15 + 9, row * 28 + 5, 13, 24);
+      }
+    }
+
+    ctx.fillStyle = backlit ? '#052e16' : 'rgba(148, 163, 184, 0.25)';
+    ctx.font = 'bold 19px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
+    for (let row = 0; row < 2; row++) {
+      const text = lines[row] ?? '';
+      for (let col = 0; col < 16; col++) {
+        const ch = text[col];
+        if (!ch || ch === ' ') continue;
+        ctx.fillText(ch, col * 15 + 15.5, row * 28 + 18);
+      }
+    }
+
+    tex.needsUpdate = true;
+    if (entry.lcdMat) {
+      entry.lcdMat.emissiveIntensity = backlit ? (this.darkTheme ? 0.55 : 0.24) : 0;
+    }
+  }
+
   applySimulationState(state: SimulationState): boolean {
-    let anyOverheat = false;
+    let anyAnimating = false;
     const nowSec = performance.now() * 0.001;
     for (const [id, entry] of this.entries.entries()) {
       if (entry.record.kind === 'led') {
         const ledState = state.leds[id];
         entry.ledState = ledState;
         this.applyLedVisual(entry, nowSec);
-        if (ledState?.status === 'OVERHEAT') anyOverheat = true;
+        if (ledState?.status === 'OVERHEAT') anyAnimating = true;
       } else if (entry.record.kind === 'rgb_led') {
         const rgbState = state.rgbLeds[id];
         entry.rgbState = rgbState;
-        if (this.applyRgbVisual(entry, nowSec)) anyOverheat = true;
+        if (this.applyRgbVisual(entry, nowSec)) anyAnimating = true;
+      } else if (entry.record.kind === 'servo') {
+        const s = state.servos[id];
+        const target = s?.powered ? s.angle : 0;
+        entry.servoTargetAngle = target;
+        if (Math.abs(target - (entry.servoCurrentAngle ?? 0)) > 0.25) {
+          anyAnimating = true;
+        }
+      } else if (entry.record.kind === 'ir_obstacle') {
+        const obs = state.irObstacles[id];
+        const lit = Boolean(obs?.powered && obs.obstacleDetected);
+        if (entry.obstacleLedMat) {
+          entry.obstacleLedMat.emissiveIntensity = lit ? (this.darkTheme ? 2.4 : 1.7) : 0;
+        }
+        if (entry.glowSprite && entry.glowMaterial) {
+          entry.glowSprite.visible = lit;
+          if (lit) {
+            entry.glowMaterial.opacity = this.darkTheme ? 0.72 : 0.45;
+            const s = this.darkTheme ? 0.68 : 0.48;
+            entry.glowSprite.scale.set(s, s, 1);
+          }
+        }
+      } else if (entry.record.kind === 'lcd1602') {
+        const lcd = state.lcds[id];
+        const backlit = Boolean(lcd?.powered && lcd.i2cConnected && lcd.backlight);
+        const lines: [string, string] = lcd?.i2cConnected
+          ? lcd.lines
+          : ['                ', '                '];
+        this.redrawLcd(entry, backlit, lines);
+      } else if (entry.record.kind === 'dc_motor') {
+        const m = state.dcMotors[id];
+        const speed = m?.spinning ? m.speedNorm : 0;
+        entry.motorSpeedNorm = speed;
+        if (Math.abs(speed) > 0.01) anyAnimating = true;
+      } else if (entry.record.kind === 'neopixel_8') {
+        const neo = state.neoPixels[id];
+        entry.neoPixelPowered = Boolean(neo?.powered);
+        entry.neoPixelPixels = neo?.pixels;
+        this.applyNeoPixelVisual(entry);
       }
     }
-    return anyOverheat;
+    return anyAnimating;
   }
 
-  tickLedAnimations(nowSec: number): boolean {
-    let anyOverheat = false;
+  private applyNeoPixelVisual(entry: PlacedEntry): void {
+    const mats = entry.neoPixelMats;
+    if (!mats) return;
+    const powered = Boolean(entry.neoPixelPowered);
+    const pixels = entry.neoPixelPixels;
+    const boost = this.darkTheme ? 1.45 : 1.0;
+
+    for (let i = 0; i < 8; i++) {
+      const m = mats[i];
+      const g = entry.neoPixelGlows?.[i];
+      const rgb = powered && pixels?.[i] ? pixels[i] : [0, 0, 0];
+      const r = rgb[0] / 255;
+      const gr = rgb[1] / 255;
+      const b = rgb[2] / 255;
+      const peak = Math.max(r, gr, b);
+      if (m) {
+        if (peak > 0.02) {
+          m.color.setRGB(0.25 + r * 0.75, 0.25 + gr * 0.75, 0.25 + b * 0.75);
+          m.emissive.setRGB(r, gr, b);
+          m.emissiveIntensity = (0.65 + peak * 2.1) * boost;
+        } else {
+          m.color.set('#cbd5e1');
+          m.emissive.set('#000000');
+          m.emissiveIntensity = 0;
+        }
+      }
+      if (g) {
+        if (peak > 0.02) {
+          g.sprite.visible = true;
+          g.material.color.setRGB(r / peak, gr / peak, b / peak);
+          g.material.opacity = Math.min(1, (0.2 + peak * 0.65) * (this.darkTheme ? 1.25 : 0.9));
+          const s = (0.6 + peak * 0.85) * (this.darkTheme ? 1.18 : 1.0);
+          g.sprite.scale.set(s, s, 1);
+        } else {
+          g.sprite.visible = false;
+        }
+      }
+    }
+  }
+
+  tickLedAnimations(nowSec: number, dt = 0.016): boolean {
+    let anyAnimating = false;
+    const servoSpeed = 320; // deg/s smooth sweep
     for (const entry of this.entries.values()) {
       if (entry.record.kind === 'led' && entry.ledState?.status === 'OVERHEAT') {
-        anyOverheat = true;
+        anyAnimating = true;
         this.applyLedVisual(entry, nowSec);
       } else if (entry.record.kind === 'rgb_led' && entry.rgbState) {
         const ch = entry.rgbState.channels;
         if (ch.r.status === 'OVERHEAT' || ch.g.status === 'OVERHEAT' || ch.b.status === 'OVERHEAT') {
-          anyOverheat = true;
+          anyAnimating = true;
           this.applyRgbVisual(entry, nowSec);
+        }
+      } else if (entry.record.kind === 'servo' && entry.servoHorn) {
+        const curr = entry.servoCurrentAngle ?? 0;
+        const target = entry.servoTargetAngle ?? 0;
+        const diff = target - curr;
+        if (Math.abs(diff) > 0.25) {
+          const step = Math.sign(diff) * Math.min(Math.abs(diff), servoSpeed * dt);
+          const next = curr + step;
+          entry.servoCurrentAngle = next;
+          entry.servoHorn.rotation.y = THREE.MathUtils.degToRad(next);
+          anyAnimating = true;
+        }
+      } else if (entry.record.kind === 'dc_motor' && entry.motorShaft) {
+        const speed = entry.motorSpeedNorm ?? 0;
+        if (Math.abs(speed) > 0.01) {
+          entry.motorShaft.rotation.y += speed * 14.0 * dt;
+          anyAnimating = true;
         }
       }
     }
-    return anyOverheat;
+    return anyAnimating;
   }
 
   private applyRgbVisual(entry: PlacedEntry, nowSec: number): boolean {
@@ -1245,6 +1617,10 @@ export class ComponentPlacer {
       mat.dispose();
     }
     entry.glowMaterial?.dispose();
+    entry.lcdTexture?.dispose();
+    if (entry.neoPixelGlows) {
+      for (const g of entry.neoPixelGlows) g?.material.dispose();
+    }
     for (const pinId of Object.values(entry.record.pins)) {
       this.pinRegistry.release(pinId);
     }
@@ -1285,6 +1661,10 @@ export class ComponentPlacer {
     for (const entry of this.entries.values()) {
       for (const mat of entry.materials) mat.dispose();
       entry.glowMaterial?.dispose();
+      entry.lcdTexture?.dispose();
+      if (entry.neoPixelGlows) {
+        for (const g of entry.neoPixelGlows) g?.material.dispose();
+      }
     }
     this.entries.clear();
   }

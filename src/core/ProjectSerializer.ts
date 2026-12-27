@@ -1,5 +1,6 @@
 import type {
   ArduinoProjectFile,
+  CodeEditorMode,
   ComponentKind,
   LedColorId,
   SavedComponent,
@@ -16,12 +17,32 @@ const VALID_KINDS = new Set<ComponentKind>([
   'potentiometer',
   'ldr',
   'rgb_led',
+  'servo',
+  'hcsr04',
+  'ir_receiver',
+  'ir_obstacle',
+  'lcd1602',
+  'battery_9v',
+  'slide_switch',
+  'dc_motor',
+  'transistor_npn',
+  'neopixel_8',
 ]);
 const VALID_WIRE_COLORS = new Set<WireColorId>(['red', 'black', 'blue', 'green', 'yellow']);
 const VALID_LED_COLORS = new Set<LedColorId>(['red', 'yellow', 'green']);
+const VALID_CODE_MODES = new Set<CodeEditorMode>(['blocks', 'blocks_text', 'text']);
+
+export interface SerializeProjectOptions {
+  codeMode?: CodeEditorMode;
+  blocklyState?: Record<string, unknown> | null;
+}
 
 /** Pure JSON serializer / validator for saving & loading Arduino 3D projects. */
-export function serializeProject(snapshot: WorkbenchSnapshot, code: string): string {
+export function serializeProject(
+  snapshot: WorkbenchSnapshot,
+  code: string,
+  options?: SerializeProjectOptions,
+): string {
   const payload: ArduinoProjectFile = {
     version: 1,
     savedAt: new Date().toISOString(),
@@ -33,13 +54,27 @@ export function serializeProject(snapshot: WorkbenchSnapshot, code: string): str
       ...(c.ledColor !== undefined ? { ledColor: c.ledColor } : {}),
       ...(c.potPosition !== undefined ? { potPosition: c.potPosition } : {}),
       ...(c.lightLevel !== undefined ? { lightLevel: c.lightLevel } : {}),
+      ...(c.distanceCm !== undefined ? { distanceCm: c.distanceCm } : {}),
+      ...(c.obstacleDetected !== undefined ? { obstacleDetected: c.obstacleDetected } : {}),
+      ...(c.switchPosition !== undefined ? { switchPosition: c.switchPosition } : {}),
     })),
     wires: snapshot.wires.map((w) => ({
       fromPinId: w.fromPinId,
       toPinId: w.toPinId,
       color: w.color,
+      ...(w.waypoints && w.waypoints.length > 0
+        ? {
+            waypoints: w.waypoints.map((pt) => ({
+              x: Math.round(pt.x * 10000) / 10000,
+              y: Math.round(pt.y * 10000) / 10000,
+              z: Math.round(pt.z * 10000) / 10000,
+            })),
+          }
+        : {}),
     })),
     code,
+    ...(options?.codeMode !== undefined ? { codeMode: options.codeMode } : {}),
+    ...(options?.blocklyState !== undefined ? { blocklyState: options.blocklyState } : {}),
   };
   return JSON.stringify(payload, null, 2);
 }
@@ -97,6 +132,15 @@ export function parseProjectJson(raw: string): ArduinoProjectFile {
     if (typeof c.lightLevel === 'number' && Number.isFinite(c.lightLevel)) {
       saved.lightLevel = Math.min(Math.max(c.lightLevel, 0), 1);
     }
+    if (typeof c.distanceCm === 'number' && Number.isFinite(c.distanceCm)) {
+      saved.distanceCm = Math.min(Math.max(c.distanceCm, 2), 400);
+    }
+    if (typeof c.obstacleDetected === 'boolean') {
+      saved.obstacleDetected = c.obstacleDetected;
+    }
+    if (c.switchPosition === 0 || c.switchPosition === 1) {
+      saved.switchPosition = c.switchPosition;
+    }
     return saved;
   });
 
@@ -112,15 +156,48 @@ export function parseProjectJson(raw: string): ArduinoProjectFile {
       typeof w.color === 'string' && VALID_WIRE_COLORS.has(w.color as WireColorId)
         ? (w.color as WireColorId)
         : 'red';
-    return { fromPinId: w.fromPinId, toPinId: w.toPinId, color };
+    const savedWire: SavedWire = { fromPinId: w.fromPinId, toPinId: w.toPinId, color };
+    if (w.waypoints !== undefined) {
+      if (!Array.isArray(w.waypoints) || w.waypoints.length > 64) {
+        throw new Error(`У провода #${idx + 1} некорректный список waypoints.`);
+      }
+      savedWire.waypoints = w.waypoints.map((pt, wpIdx) => {
+        if (!pt || typeof pt !== 'object') {
+          throw new Error(`У провода #${idx + 1} некорректная точка #${wpIdx + 1}.`);
+        }
+        const p = pt as Record<string, unknown>;
+        if (
+          typeof p.x !== 'number' || !Number.isFinite(p.x) ||
+          typeof p.y !== 'number' || !Number.isFinite(p.y) ||
+          typeof p.z !== 'number' || !Number.isFinite(p.z)
+        ) {
+          throw new Error(`У провода #${idx + 1} некорректные координаты точки #${wpIdx + 1}.`);
+        }
+        return { x: p.x, y: p.y, z: p.z };
+      });
+    }
+    return savedWire;
   });
 
   const code = typeof obj.code === 'string' ? obj.code : '';
-  return {
+  const result: ArduinoProjectFile = {
     version: 1,
     savedAt: typeof obj.savedAt === 'string' ? obj.savedAt : undefined,
     components,
     wires,
     code,
   };
+  if (typeof obj.codeMode === 'string' && VALID_CODE_MODES.has(obj.codeMode as CodeEditorMode)) {
+    result.codeMode = obj.codeMode as CodeEditorMode;
+  }
+  if (obj.blocklyState === null) {
+    result.blocklyState = null;
+  } else if (
+    obj.blocklyState &&
+    typeof obj.blocklyState === 'object' &&
+    !Array.isArray(obj.blocklyState)
+  ) {
+    result.blocklyState = obj.blocklyState as Record<string, unknown>;
+  }
+  return result;
 }

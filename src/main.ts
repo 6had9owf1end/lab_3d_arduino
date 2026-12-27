@@ -1,6 +1,8 @@
 import { BuzzerAudio } from './audio/BuzzerAudio';
+import { PlatformBridge, parseLaunchOptions } from './bridge/PlatformBridge';
 import { EventBus } from './core/EventBus';
 import { parseProjectJson, serializeProject } from './core/ProjectSerializer';
+import type { ArduinoProjectFile, ComponentKind } from './core/types';
 import { MissionManager } from './missions/MissionManager';
 import type { AppMode } from './missions/types';
 import { ArduinoRunner } from './physics/ArduinoRunner';
@@ -8,10 +10,28 @@ import { SimulationEngine } from './physics/SimulationEngine';
 import { SimulatorApp } from './scene/SimulatorApp';
 import { HudController } from './ui/HudController';
 import { RESISTOR_PRESETS } from './utils/resistorColorCode';
+import './styles/theme.css';
 import './styles.css';
 
 const ECO_STORAGE_KEY = 'arduino3d_eco_mode';
 const THEME_STORAGE_KEY = 'arduino3d_theme';
+const PRESENTER_STORAGE_KEY = 'arduino3d_presenter_mode';
+
+function readSavedPresenterMode(): boolean {
+  try {
+    return window.localStorage.getItem(PRESENTER_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function savePresenterMode(enabled: boolean): void {
+  try {
+    window.localStorage.setItem(PRESENTER_STORAGE_KEY, enabled ? '1' : '0');
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function readSavedEcoMode(): boolean {
   try {
@@ -45,6 +65,7 @@ function saveDarkTheme(enabled: boolean): void {
   }
 }
 
+const launchOptions = parseLaunchOptions(window.location.search);
 const eventBus = new EventBus();
 const simulationEngine = new SimulationEngine(eventBus);
 const arduinoRunner = new ArduinoRunner(eventBus);
@@ -55,15 +76,7 @@ const viewport = document.getElementById('viewport')!;
 let app: SimulatorApp;
 let sceneReady = false;
 let currentSelectionType: 'none' | 'component' | 'wire' = 'none';
-let currentSelectedKind:
-  | 'led'
-  | 'resistor'
-  | 'button'
-  | 'buzzer'
-  | 'potentiometer'
-  | 'ldr'
-  | 'rgb_led'
-  | null = null;
+let currentSelectedKind: ComponentKind | null = null;
 
 const refreshMissionUi = (showFeedback = false) => {
   const mode = missionManager.getMode();
@@ -126,6 +139,16 @@ const switchMode = (mode: AppMode, keepBoard = false) => {
       'potentiometer',
       'ldr',
       'rgb_led',
+      'servo',
+      'hcsr04',
+      'ir_receiver',
+      'ir_obstacle',
+      'lcd1602',
+      'battery_9v',
+      'slide_switch',
+      'dc_motor',
+      'transistor_npn',
+      'neopixel_8',
     ]);
     hud.setAllowedResistors(RESISTOR_PRESETS, true);
     app.clearHintPins();
@@ -149,6 +172,15 @@ const applyDarkTheme = (enabled: boolean) => {
   saveDarkTheme(enabled);
 };
 
+let presenterMode = false;
+const applyPresenterMode = (enabled: boolean, persist = true) => {
+  presenterMode = enabled;
+  hud.setPresenterMode(enabled);
+  if (persist) {
+    savePresenterMode(enabled);
+  }
+};
+
 const hud = new HudController({
   onCameraPreset: (preset) => app.setCameraPreset(preset),
   onXRayToggle: (enabled) => app.setXRay(enabled),
@@ -170,6 +202,8 @@ const hud = new HudController({
   onToggleEcoMode: () => applyEcoMode(!app.isEcoMode()),
   onEnableEcoMode: () => applyEcoMode(true),
   onToggleTheme: () => applyDarkTheme(!app.isDarkTheme()),
+  onTogglePresenter: () => applyPresenterMode(!presenterMode, true),
+  onToggleProbe: () => app.toggleProbeMode(),
   onSetMode: (mode) => switchMode(mode, false),
   onSelectMission: (idx) => {
     missionManager.selectMission(idx);
@@ -199,10 +233,9 @@ const hud = new HudController({
     );
     refreshMissionUi(true);
     if (evalRes.passed) {
-      hud.showVictory(
-        missionManager.getCurrentMission(),
-        missionManager.hasNextMission(),
-      );
+      const mission = missionManager.getCurrentMission();
+      hud.showVictory(mission, missionManager.hasNextMission());
+      platformBridge.notifyMissionPassed(mission.id);
     }
   },
   onNextMission: () => {
@@ -230,7 +263,10 @@ const hud = new HudController({
     app.redo();
   },
   onSaveProject: () => {
-    const json = serializeProject(app.exportWorkbenchSnapshot(), hud.getCode());
+    const json = serializeProject(app.exportWorkbenchSnapshot(), hud.getCode(), {
+      codeMode: hud.getCodeMode(),
+      blocklyState: hud.getBlocklyState(),
+    });
     const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -254,7 +290,7 @@ const hud = new HudController({
         { components: project.components, wires: project.wires },
         true,
       );
-      hud.setCode(project.code);
+      hud.setProjectCodeState(project.code, project.codeMode, project.blocklyState);
       hud.clearSerial();
       hud.appendSerial('Проект загружен успешно.', true);
     } catch (err) {
@@ -289,6 +325,10 @@ const hud = new HudController({
   },
   onPotPositionChange: (pos) => app.setSelectedPotPosition(pos),
   onLdrLightChange: (light) => app.setSelectedLdrLight(light),
+  onHcsr04DistanceChange: (cm) => app.setSelectedHcsr04Distance(cm),
+  onIrObstacleToggle: (detected) => app.setSelectedIrObstacle(detected),
+  onSlideSwitchToggle: () => app.toggleSelectedSlideSwitch(),
+  onIrRemotePress: (code, label) => eventBus.emitIrCode({ code, label }),
   onCodeRun: (source) => {
     simulationEngine.setRunning(true);
     arduinoRunner.start(source);
@@ -296,6 +336,58 @@ const hud = new HudController({
   onCodeStop: () => {
     arduinoRunner.stop();
   },
+  onCodeChange: () => {
+    if (!launchOptions.readonly) {
+      platformBridge.notifyStateChanged();
+    }
+  },
+});
+
+const buildCurrentProject = (): ArduinoProjectFile => {
+  const snap = app.exportWorkbenchSnapshot();
+  return {
+    version: 1,
+    savedAt: new Date().toISOString(),
+    components: snap.components,
+    wires: snap.wires,
+    code: hud.getCode(),
+    codeMode: hud.getCodeMode(),
+    blocklyState: hud.getBlocklyState(),
+  };
+};
+
+const loadProjectObject = (project: ArduinoProjectFile) => {
+  arduinoRunner.stop();
+  if (missionManager.getMode() !== 'free') {
+    switchMode('free', true);
+  }
+  simulationEngine.setRunning(false);
+  simulationEngine.repairBurnedComponents();
+  app.applyWorkbenchSnapshot(
+    { components: project.components, wires: project.wires },
+    true,
+  );
+  hud.setProjectCodeState(project.code, project.codeMode, project.blocklyState);
+  hud.clearSerial();
+};
+
+const platformBridge = new PlatformBridge({
+  onLoadMission: (mission) => {
+    arduinoRunner.stop();
+    missionManager.loadExternalMission(mission);
+    loadCurrentMission();
+  },
+  onLoadProject: (project) => {
+    loadProjectObject(project);
+    hud.appendSerial('Проект загружен платформой.', true);
+  },
+  onSetTheme: (theme) => {
+    applyDarkTheme(theme === 'dark');
+  },
+  onSetBranding: (branding) => {
+    hud.applyBranding(branding);
+  },
+  getProjectSnapshot: () => buildCurrentProject(),
 });
 
 arduinoRunner.onStatusChange((st) => hud.setCodeStatus(st.running, st.error));
@@ -311,6 +403,7 @@ app = new SimulatorApp(viewport, eventBus, {
   onPlacementModeChange: (kind) => hud.setPlacementMode(kind),
   onMovingChange: (active) => hud.setMovingComponent(active),
   onDrawingWireChange: (active) => hud.setDrawingWire(active),
+  onProbeModeChange: (active) => hud.setProbeMode(active),
   onSimulationStateChange: (state) => {
     buzzerAudio.updateFromState(state);
     hud.setSimulationState(state);
@@ -321,12 +414,26 @@ app = new SimulatorApp(viewport, eventBus, {
   onSuggestEcoMode: (avgMs) => hud.showEcoSuggestion(avgMs),
   onHistoryChange: (canUndo, canRedo) => hud.setHistoryState(canUndo, canRedo),
   onBatchPhysics: (batching) => simulationEngine.setBatchMode(batching),
+  onWorkbenchChanged: () => {
+    if (!launchOptions.readonly) {
+      platformBridge.notifyStateChanged();
+    }
+  },
 });
 
 const initialEco = readSavedEcoMode();
-const initialDark = readSavedDarkTheme();
+const initialDark = launchOptions.theme
+  ? launchOptions.theme === 'dark'
+  : readSavedDarkTheme();
+const hasPresenterUrlParam = new URLSearchParams(window.location.search).has('presenter');
+const initialPresenter = hasPresenterUrlParam
+  ? launchOptions.presenter
+  : readSavedPresenterMode();
 hud.setEcoMode(initialEco);
 hud.setDarkTheme(initialDark);
+applyPresenterMode(initialPresenter, false);
+hud.setEmbedMode(launchOptions.embed);
+hud.setReadonly(launchOptions.readonly);
 
 app
   .init()
@@ -338,8 +445,10 @@ app
     if (initialDark) {
       app.setDarkTheme(true);
     }
+    app.setReadonly(launchOptions.readonly);
     hud.hideLoading();
     loadCurrentMission();
+    platformBridge.notifyReady();
   })
   .catch((err) => {
     console.error('Failed to initialize 3D simulator:', err);

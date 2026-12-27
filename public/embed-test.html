@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Arduino 3D Sim — Embed Bridge Test</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        height: 100%;
+        font-family: Inter, 'Segoe UI', system-ui, sans-serif;
+        background: #0b0f19;
+        color: #e2e8f0;
+      }
+      .layout {
+        display: flex;
+        height: 100vh;
+        width: 100vw;
+        overflow: hidden;
+      }
+      .frame-wrap {
+        flex: 1;
+        min-width: 0;
+        background: #101216;
+      }
+      iframe {
+        width: 100%;
+        height: 100%;
+        border: none;
+        display: block;
+      }
+      .sidebar {
+        width: 340px;
+        flex-shrink: 0;
+        background: #111827;
+        border-left: 1px solid rgba(148, 163, 184, 0.2);
+        display: flex;
+        flex-direction: column;
+        padding: 14px;
+        gap: 12px;
+      }
+      h1 {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 700;
+        color: #f8fafc;
+      }
+      .sub {
+        font-size: 12px;
+        color: #94a3b8;
+        margin-top: 2px;
+      }
+      .group {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        padding: 10px;
+        border-radius: 10px;
+        background: rgba(30, 41, 59, 0.65);
+        border: 1px solid rgba(148, 163, 184, 0.16);
+      }
+      .group-title {
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: #94a3b8;
+      }
+      .checks {
+        display: flex;
+        gap: 12px;
+        font-size: 12px;
+        flex-wrap: wrap;
+      }
+      .checks label {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        cursor: pointer;
+      }
+      button {
+        appearance: none;
+        border: 1px solid rgba(148, 163, 184, 0.25);
+        background: #1e293b;
+        color: #f1f5f9;
+        font-size: 12.5px;
+        font-weight: 600;
+        padding: 8px 10px;
+        border-radius: 8px;
+        cursor: pointer;
+        text-align: left;
+        transition: background 0.15s ease;
+      }
+      button:hover {
+        background: #334155;
+      }
+      button.primary {
+        background: #0284c7;
+        border-color: #0369a1;
+      }
+      button.primary:hover {
+        background: #0369a1;
+      }
+      .log-wrap {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        gap: 6px;
+      }
+      .log-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .log-header button {
+        padding: 3px 8px;
+        font-size: 11px;
+      }
+      pre#log {
+        flex: 1;
+        margin: 0;
+        padding: 10px;
+        overflow: auto;
+        border-radius: 8px;
+        border: 1px solid rgba(148, 163, 184, 0.18);
+        background: #020617;
+        color: #a7f3d0;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 11px;
+        line-height: 1.4;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="layout">
+      <div class="frame-wrap">
+        <iframe id="sim-frame" src="./?embed=1"></iframe>
+      </div>
+      <aside class="sidebar">
+        <div>
+          <h1>🔌 PlatformBridge Test</h1>
+          <div class="sub">Локальная проверка postMessage и URL-режимов</div>
+        </div>
+
+        <div class="group">
+          <div class="group-title">Параметры запуска iframe</div>
+          <div class="checks">
+            <label><input type="checkbox" id="opt-embed" checked /> embed=1</label>
+            <label><input type="checkbox" id="opt-readonly" /> readonly=1</label>
+            <label><input type="checkbox" id="opt-dark" /> theme=dark</label>
+          </div>
+          <button type="button" id="btn-reload">↻ Перезагрузить iframe</button>
+        </div>
+
+        <div class="group">
+          <div class="group-title">Команды → симулятору</div>
+          <button type="button" class="primary" id="btn-load-mission">
+            🎯 Загрузить тестовую миссию
+          </button>
+          <button type="button" id="btn-load-project">
+            📦 Загрузить тестовый проект (Blink)
+          </button>
+          <button type="button" id="btn-request-project">
+            📥 Запросить JSON схемы
+          </button>
+          <button type="button" id="btn-toggle-theme">
+            🌙 / ☀️ Сменить тему
+          </button>
+          <button type="button" id="btn-set-branding">
+            🎨 Тест брендинга (SET_BRANDING)
+          </button>
+        </div>
+
+        <div class="log-wrap">
+          <div class="log-header">
+            <span class="group-title">Лог сообщений</span>
+            <button type="button" id="btn-clear-log">Очистить</button>
+          </div>
+          <pre id="log">Ожидание SIM_READY от iframe…</pre>
+        </div>
+      </aside>
+    </div>
+
+    <script>
+      const frame = document.getElementById('sim-frame');
+      const logEl = document.getElementById('log');
+      let currentTheme = 'light';
+      let hasLog = false;
+
+      function appendLog(dir, payload) {
+        if (!hasLog) {
+          logEl.textContent = '';
+          hasLog = true;
+        }
+        const time = new Date().toLocaleTimeString();
+        const text = typeof payload === 'string' ? payload : JSON.stringify(payload, null, 2);
+        logEl.textContent += `[${time}] ${dir}\n${text}\n\n`;
+        logEl.scrollTop = logEl.scrollHeight;
+      }
+
+      function sendToSim(msg) {
+        frame.contentWindow.postMessage(msg, '*');
+        appendLog('→ OUT', msg);
+      }
+
+      window.addEventListener('message', (ev) => {
+        if (ev.data && ev.data.source === 'arduino-sim') {
+          appendLog('← IN', ev.data);
+        }
+      });
+
+      document.getElementById('btn-reload').addEventListener('click', () => {
+        const params = new URLSearchParams();
+        if (document.getElementById('opt-embed').checked) params.set('embed', '1');
+        if (document.getElementById('opt-readonly').checked) params.set('readonly', '1');
+        if (document.getElementById('opt-dark').checked) {
+          params.set('theme', 'dark');
+          currentTheme = 'dark';
+        } else {
+          params.set('theme', 'light');
+          currentTheme = 'light';
+        }
+        frame.src = `./?${params.toString()}`;
+        appendLog('SYS', `Перезагрузка iframe: ${frame.src}`);
+      });
+
+      document.getElementById('btn-load-mission').addEventListener('click', () => {
+        sendToSim({
+          type: 'LOAD_MISSION',
+          mission: {
+            id: 'ext_demo_d13',
+            index: 1,
+            title: 'Внешняя миссия: Маяк D13',
+            description: 'Собери LED + резистор 220 Ω на пин D13 и GND (пришло с сайта!).',
+            objectiveType: 'd13_signal',
+            allowedComponents: ['led', 'resistor'],
+            allowedResistors: [220, 330],
+            hintLevel1: 'Подключи резистор 220 Ω к D13, затем LED и провод к GND.',
+            hintHighlightPins: ['pin_D13', 'pin_GND_1', 'hole_A10'],
+            victoryText: 'Отлично! Внешняя миссия пройдена и отправлена на платформу.',
+          },
+        });
+      });
+
+      document.getElementById('btn-load-project').addEventListener('click', () => {
+        sendToSim({
+          type: 'LOAD_PROJECT',
+          project: {
+            version: 1,
+            components: [
+              {
+                kind: 'resistor',
+                pins: { leg_1: 'hole_A1', leg_2: 'hole_A5' },
+                rotationDeg: 0,
+                resistanceOhms: 220,
+              },
+              {
+                kind: 'led',
+                pins: { leg_anode: 'hole_B5', leg_cathode: 'hole_B6' },
+                rotationDeg: 0,
+                ledColor: 'green',
+              },
+            ],
+            wires: [
+              { fromPinId: 'pin_D13', toPinId: 'hole_E1', color: 'red' },
+              { fromPinId: 'hole_E6', toPinId: 'pin_GND_1', color: 'black' },
+            ],
+            code: `const int LED_PIN = 13;
+
+void setup() {
+  pinMode(LED_PIN, OUTPUT);
+  Serial.begin(9600);
+}
+
+void loop() {
+  digitalWrite(LED_PIN, HIGH);
+  Serial.println("ON");
+  delay(600);
+  digitalWrite(LED_PIN, LOW);
+  Serial.println("OFF");
+  delay(600);
+}
+`,
+          },
+        });
+      });
+
+      document.getElementById('btn-request-project').addEventListener('click', () => {
+        sendToSim({ type: 'REQUEST_PROJECT' });
+      });
+
+      document.getElementById('btn-toggle-theme').addEventListener('click', () => {
+        currentTheme = currentTheme === 'dark' ? 'light' : 'dark';
+        sendToSim({ type: 'SET_THEME', theme: currentTheme });
+      });
+
+      let brandAlt = false;
+      document.getElementById('btn-set-branding').addEventListener('click', () => {
+        brandAlt = !brandAlt;
+        sendToSim(
+          brandAlt
+            ? {
+                type: 'SET_BRANDING',
+                primaryColor: '#0EA5E9',
+                accentColor: '#FACC15',
+                schoolName: 'RoboSchool Pro',
+              }
+            : {
+                type: 'SET_BRANDING',
+                primaryColor: '#833AE0',
+                accentColor: '#FFD600',
+                schoolName: 'ArduinoLab',
+              },
+        );
+      });
+
+      document.getElementById('btn-clear-log').addEventListener('click', () => {
+        logEl.textContent = '';
+        hasLog = false;
+      });
+    </script>
+  </body>
+</html>

@@ -8,7 +8,12 @@ export type MissionComponentKind =
   | 'buzzer'
   | 'potentiometer'
   | 'ldr'
-  | 'rgb_led';
+  | 'rgb_led'
+  | 'servo'
+  | 'hcsr04'
+  | 'ir_receiver'
+  | 'ir_obstacle'
+  | 'lcd1602';
 export type MissionWireColor = 'red' | 'black' | 'blue' | 'green' | 'yellow';
 export type MissionObjectiveType =
   | 'beacon_5v'
