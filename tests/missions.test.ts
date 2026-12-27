@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { MissionManager, evaluateMission } from '../src/missions/MissionManager';
+import type { MissionConfig } from '../src/missions/types';
 import { solveCircuit } from '../src/physics/MnaSolver';
 import type { PhysicsComponent, PhysicsWire, SimulationState } from '../src/physics/types';
 
@@ -9,6 +10,10 @@ function makeSimState(
   components: readonly PhysicsComponent[],
   wires: readonly PhysicsWire[],
   burnedIds = new Set<string>(),
+  extra?: {
+    lcdState?: { backlight: boolean; lines: [string, string] };
+    neoPixelBuffers?: Record<string, Array<[number, number, number]>>;
+  },
 ): SimulationState {
   const res = solveCircuit({
     powered: running,
@@ -16,16 +21,37 @@ function makeSimState(
     components,
     wires,
     burnedIds,
+    lcdState: extra?.lcdState,
+    neoPixelBuffers: extra?.neoPixelBuffers,
   });
   return {
     running,
     d13High,
+    pinModes: {},
+    digitalStates: {},
+    pinVoltages: res.pinVoltages,
+    wireCurrentsMa: res.wireCurrentsMa,
     shortCircuit: res.shortCircuit,
     shortCircuitMessage: res.shortCircuitMessage,
     arduinoLedOn: running && !res.shortCircuit,
     arduinoLedL: running && !res.shortCircuit && d13High,
     leds: res.leds,
     resistors: res.resistors,
+    buttons: res.buttons,
+    buzzers: res.buzzers,
+    potentiometers: res.potentiometers,
+    ldrs: res.ldrs,
+    rgbLeds: res.rgbLeds,
+    servos: res.servos,
+    hcsr04s: res.hcsr04s,
+    irReceivers: res.irReceivers,
+    irObstacles: res.irObstacles,
+    lcds: res.lcds,
+    batteries: res.batteries,
+    slideSwitches: res.slideSwitches,
+    dcMotors: res.dcMotors,
+    transistors: res.transistors,
+    neoPixels: res.neoPixels,
     hasBurnedComponents: burnedIds.size > 0,
   };
 }
@@ -213,6 +239,241 @@ test('3-level hint progression returns text, diagnostic, and 3D highlight pins',
   const h3 = manager.advanceHint(emptyState, emptySnap);
   assert.equal(h3.level, 3);
   assert.ok(h3.highlightPinIds.length > 0);
+});
+
+function makeExternalMission(
+  id: string,
+  objectiveType: MissionConfig['objectiveType'],
+  allowedComponents: MissionConfig['allowedComponents'],
+  requirements?: MissionConfig['requirements'],
+): MissionConfig {
+  return {
+    id,
+    index: 5,
+    title: id,
+    description: id,
+    objectiveType,
+    allowedComponents,
+    hintLevel1: 'Подсказка уровня 1',
+    hintHighlightPins: ['pin_5V', 'pin_GND_1'],
+    requirements,
+    victoryText: 'Победа',
+  };
+}
+
+test('traffic_light passes on D11-D13 and fails if wired to constant 5V', () => {
+  const m = makeExternalMission('m_traffic', 'traffic_light', ['led', 'resistor']);
+  const comps: PhysicsComponent[] = [
+    { id: 'r1', kind: 'resistor', pins: { leg_1: 'hole_A1', leg_2: 'hole_A5' } },
+    { id: 'l1', kind: 'led', ledColor: 'red', pins: { leg_anode: 'hole_B5', leg_cathode: 'hole_B6' } },
+    { id: 'r2', kind: 'resistor', pins: { leg_1: 'hole_A10', leg_2: 'hole_A14' } },
+    { id: 'l2', kind: 'led', ledColor: 'yellow', pins: { leg_anode: 'hole_B14', leg_cathode: 'hole_B15' } },
+    { id: 'r3', kind: 'resistor', pins: { leg_1: 'hole_A20', leg_2: 'hole_A24' } },
+    { id: 'l3', kind: 'led', ledColor: 'green', pins: { leg_anode: 'hole_B24', leg_cathode: 'hole_B25' } },
+  ];
+  const goodWires: PhysicsWire[] = [
+    { id: 'w1', fromPinId: 'pin_D11', toPinId: 'hole_E1' },
+    { id: 'w2', fromPinId: 'pin_D12', toPinId: 'hole_E10' },
+    { id: 'w3', fromPinId: 'pin_D13', toPinId: 'hole_E20' },
+    { id: 'w4', fromPinId: 'hole_E6', toPinId: 'pin_GND_1' },
+    { id: 'w5', fromPinId: 'hole_E15', toPinId: 'pin_GND_1' },
+    { id: 'w6', fromPinId: 'hole_E25', toPinId: 'pin_GND_1' },
+  ];
+  assert.equal(
+    evaluateMission(m, makeSimState(true, false, comps, goodWires), {
+      components: comps,
+      wires: goodWires,
+      burnedIds: new Set(),
+    }).passed,
+    true,
+  );
+
+  // One branch wired to constant 5V instead of digital pin should fail
+  const badWires = goodWires.map((w) =>
+    w.id === 'w1' ? { ...w, fromPinId: 'pin_5V' } : w,
+  );
+  assert.equal(
+    evaluateMission(m, makeSimState(true, false, comps, badWires), {
+      components: comps,
+      wires: badWires,
+      burnedIds: new Set(),
+    }).passed,
+    false,
+  );
+});
+
+test('ldr_nightlight passes with LDR divider on A0 and LED on D13', () => {
+  const m = makeExternalMission('m_ldr', 'ldr_nightlight', ['ldr', 'led', 'resistor']);
+  const comps: PhysicsComponent[] = [
+    { id: 'ldr1', kind: 'ldr', lightLevel: 0.5, pins: { leg_1: 'hole_A1', leg_2: 'hole_A3' } },
+    { id: 'r_div', kind: 'resistor', resistanceOhms: 10000, pins: { leg_1: 'hole_B3', leg_2: 'hole_B7' } },
+    { id: 'r_led', kind: 'resistor', resistanceOhms: 220, pins: { leg_1: 'hole_A15', leg_2: 'hole_A19' } },
+    { id: 'l1', kind: 'led', pins: { leg_anode: 'hole_B19', leg_cathode: 'hole_B20' } },
+  ];
+  const wires: PhysicsWire[] = [
+    { id: 'w1', fromPinId: 'pin_5V', toPinId: 'hole_E1' },
+    { id: 'w2', fromPinId: 'hole_E3', toPinId: 'pin_A0' },
+    { id: 'w3', fromPinId: 'hole_E7', toPinId: 'pin_GND_1' },
+    { id: 'w4', fromPinId: 'pin_D13', toPinId: 'hole_E15' },
+    { id: 'w5', fromPinId: 'hole_E20', toPinId: 'pin_GND_1' },
+  ];
+  assert.equal(
+    evaluateMission(m, makeSimState(true, true, comps, wires), {
+      components: comps,
+      wires,
+      burnedIds: new Set(),
+    }).passed,
+    true,
+  );
+
+  // Without A0 wire should fail
+  const noA0 = wires.filter((w) => w.id !== 'w2');
+  assert.equal(
+    evaluateMission(m, makeSimState(true, true, comps, noA0), {
+      components: comps,
+      wires: noA0,
+      burnedIds: new Set(),
+    }).passed,
+    false,
+  );
+});
+
+test('servo_barrier, hcsr04_parktronic, lcd_display, neopixel_strip, and custom_circuit evaluate cleanly', () => {
+  // 1. servo_barrier
+  const mServo = makeExternalMission('m_servo', 'servo_barrier', ['servo']);
+  const sComps: PhysicsComponent[] = [
+    { id: 's1', kind: 'servo', pins: { leg_gnd: 'hole_A1', leg_vcc: 'hole_A2', leg_sig: 'hole_A3' } },
+  ];
+  const sWires: PhysicsWire[] = [
+    { id: 'w1', fromPinId: 'hole_B1', toPinId: 'pin_GND_1' },
+    { id: 'w2', fromPinId: 'hole_B2', toPinId: 'pin_5V' },
+    { id: 'w3', fromPinId: 'hole_B3', toPinId: 'pin_D9' },
+  ];
+  assert.equal(
+    evaluateMission(mServo, makeSimState(true, false, sComps, sWires), {
+      components: sComps,
+      wires: sWires,
+      burnedIds: new Set(),
+    }).passed,
+    true,
+  );
+  assert.equal(
+    evaluateMission(mServo, makeSimState(true, false, sComps, sWires.slice(0, 2)), {
+      components: sComps,
+      wires: sWires.slice(0, 2),
+      burnedIds: new Set(),
+    }).passed,
+    false,
+  );
+
+  // 2. hcsr04_parktronic
+  const mPark = makeExternalMission('m_park', 'hcsr04_parktronic', ['hcsr04', 'buzzer']);
+  const pComps: PhysicsComponent[] = [
+    {
+      id: 'h1',
+      kind: 'hcsr04',
+      pins: { leg_vcc: 'hole_A1', leg_trig: 'hole_A2', leg_echo: 'hole_A3', leg_gnd: 'hole_A4' },
+    },
+    { id: 'bz1', kind: 'buzzer', pins: { leg_pos: 'hole_A10', leg_neg: 'hole_A13' } },
+  ];
+  const pWires: PhysicsWire[] = [
+    { id: 'w1', fromPinId: 'hole_B1', toPinId: 'pin_5V' },
+    { id: 'w2', fromPinId: 'hole_B2', toPinId: 'pin_D9' },
+    { id: 'w3', fromPinId: 'hole_B3', toPinId: 'pin_D10' },
+    { id: 'w4', fromPinId: 'hole_B4', toPinId: 'pin_GND_1' },
+    { id: 'w5', fromPinId: 'hole_B10', toPinId: 'pin_D8' },
+    { id: 'w6', fromPinId: 'hole_B13', toPinId: 'pin_GND_1' },
+  ];
+  assert.equal(
+    evaluateMission(mPark, makeSimState(true, false, pComps, pWires), {
+      components: pComps,
+      wires: pWires,
+      burnedIds: new Set(),
+    }).passed,
+    true,
+  );
+
+  // 3. lcd_display
+  const mLcd = makeExternalMission('m_lcd', 'lcd_display', ['lcd1602']);
+  const lcdComps: PhysicsComponent[] = [
+    {
+      id: 'lcd1',
+      kind: 'lcd1602',
+      pins: { leg_gnd: 'hole_A1', leg_vcc: 'hole_A2', leg_sda: 'hole_A3', leg_scl: 'hole_A4' },
+    },
+  ];
+  const lcdWires: PhysicsWire[] = [
+    { id: 'w1', fromPinId: 'hole_B1', toPinId: 'pin_GND_1' },
+    { id: 'w2', fromPinId: 'hole_B2', toPinId: 'pin_5V' },
+    { id: 'w3', fromPinId: 'hole_B3', toPinId: 'pin_A4' },
+    { id: 'w4', fromPinId: 'hole_B4', toPinId: 'pin_A5' },
+  ];
+  assert.equal(
+    evaluateMission(mLcd, makeSimState(true, false, lcdComps, lcdWires), {
+      components: lcdComps,
+      wires: lcdWires,
+      burnedIds: new Set(),
+    }).passed,
+    false,
+  );
+  assert.equal(
+    evaluateMission(
+      mLcd,
+      makeSimState(true, false, lcdComps, lcdWires, new Set(), {
+        lcdState: { backlight: true, lines: ['Hello', ''] },
+      }),
+      { components: lcdComps, wires: lcdWires, burnedIds: new Set() },
+    ).passed,
+    true,
+  );
+
+  // 4. neopixel_strip
+  const mNp = makeExternalMission('m_np', 'neopixel_strip', ['neopixel_8']);
+  const npComps: PhysicsComponent[] = [
+    { id: 'np1', kind: 'neopixel_8', pins: { leg_vcc: 'hole_A1', leg_din: 'hole_A2', leg_gnd: 'hole_A3' } },
+  ];
+  const npWires: PhysicsWire[] = [
+    { id: 'w1', fromPinId: 'hole_B1', toPinId: 'pin_5V' },
+    { id: 'w2', fromPinId: 'hole_B2', toPinId: 'pin_D6' },
+    { id: 'w3', fromPinId: 'hole_B3', toPinId: 'pin_GND_1' },
+  ];
+  assert.equal(
+    evaluateMission(mNp, makeSimState(true, false, npComps, npWires), {
+      components: npComps,
+      wires: npWires,
+      burnedIds: new Set(),
+    }).passed,
+    false,
+  );
+  const litPixels: Array<[number, number, number]> = Array.from({ length: 8 }, (_, i) =>
+    i === 0 ? [255, 0, 128] : [0, 0, 0],
+  );
+  assert.equal(
+    evaluateMission(
+      mNp,
+      makeSimState(true, false, npComps, npWires, new Set(), {
+        neoPixelBuffers: { pin_D6: litPixels },
+      }),
+      { components: npComps, wires: npWires, burnedIds: new Set() },
+    ).passed,
+    true,
+  );
+
+  // 5. custom_circuit
+  const mCustom = makeExternalMission(
+    'm_custom',
+    'custom_circuit',
+    ['servo'],
+    { requiredComponents: { servo: 1 }, requirePowered: ['servo'] },
+  );
+  assert.equal(
+    evaluateMission(mCustom, makeSimState(true, false, sComps, sWires), {
+      components: sComps,
+      wires: sWires,
+      burnedIds: new Set(),
+    }).passed,
+    true,
+  );
 });
 
 console.log(`\nALL ${passed} MISSION TESTS PASSED.`);

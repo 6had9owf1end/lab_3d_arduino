@@ -13,13 +13,36 @@ export type MissionComponentKind =
   | 'hcsr04'
   | 'ir_receiver'
   | 'ir_obstacle'
-  | 'lcd1602';
+  | 'lcd1602'
+  | 'battery_9v'
+  | 'slide_switch'
+  | 'dc_motor'
+  | 'transistor_npn'
+  | 'neopixel_8';
 export type MissionWireColor = 'red' | 'black' | 'blue' | 'green' | 'yellow';
 export type MissionObjectiveType =
   | 'beacon_5v'
   | 'd13_signal'
   | 'doctor_fix'
-  | 'two_lights';
+  | 'two_lights'
+  | 'traffic_light'
+  | 'ldr_nightlight'
+  | 'servo_barrier'
+  | 'hcsr04_parktronic'
+  | 'lcd_display'
+  | 'neopixel_strip'
+  | 'custom_circuit';
+
+export interface CustomMissionRequirements {
+  requiredComponents?: Partial<Record<MissionComponentKind, number>>;
+  requirePowered?: Array<
+    'servo' | 'hcsr04' | 'ir_receiver' | 'ir_obstacle' | 'lcd1602' | 'neopixel_8'
+  >;
+  minNormalLeds?: number;
+  requireLcdText?: boolean;
+  requireNeoPixelLit?: boolean;
+  requireMotorSpinning?: boolean;
+}
 
 export interface PresetComponentSpec {
   kind: MissionComponentKind;
@@ -53,6 +76,7 @@ export interface MissionConfig {
   hintLevel1: string;
   hintHighlightPins: string[];
   preset?: MissionPreset;
+  requirements?: CustomMissionRequirements;
   victoryText: string;
 }
 
