@@ -1,4 +1,4 @@
-/* Unified IT-school design system tokens (Algonova / Algoritmika inspired) */
+/* Unified IT-school design system tokens (pro-editor CAD/EDA geometry) */
 :root {
   color-scheme: light;
 
@@ -20,22 +20,29 @@
   --font-ui: 'Nunito', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  /* Radii */
-  --radius-card: 16px;
-  --radius-panel: 14px;
-  --radius-btn: 10px;
+  /* Pro-editor crisp radii */
+  --radius-card: 12px;
+  --radius-panel: 10px;
+  --radius-btn: 7px;
   --radius-pill: 999px;
+
+  /* Workstation layout metrics */
+  --topbar-height: 46px;
 
   /* Light surfaces */
   --page-bg: #f6f5fa;
-  --panel-bg: rgba(255, 255, 255, 0.92);
-  --panel-border: rgba(131, 58, 224, 0.12);
-  --surface-subtle: #f6f5fa;
+  --topbar-bg: rgba(255, 255, 255, 0.96);
+  --panel-bg: rgba(255, 255, 255, 0.95);
+  --panel-border: rgba(26, 22, 43, 0.1);
+  --surface-subtle: #f1eff8;
   --btn-bg: #f3f1fa;
   --btn-hover: #e7e2f5;
-  --hint-bg: rgba(255, 255, 255, 0.88);
+  --dock-tile-bg: #faf9fd;
+  --dock-tile-hover: #f0ecf9;
+  --icon-well-bg: #f1eff8;
+  --hint-bg: rgba(255, 255, 255, 0.9);
   --input-bg: #ffffff;
-  --divider-bg: rgba(131, 58, 224, 0.16);
+  --divider-bg: rgba(26, 22, 43, 0.12);
   --toggle-track: #d4cfe6;
   --modal-bg: #ffffff;
   --code-surface: #161522;
@@ -50,9 +57,9 @@
   --accent-hover: var(--brand-primary-hover);
   --danger: var(--brand-danger);
 
-  /* Soft elevation shadows */
-  --shadow: 0 10px 28px rgba(46, 26, 89, 0.08), 0 2px 6px rgba(46, 26, 89, 0.04);
-  --shadow-lg: 0 24px 64px rgba(26, 22, 43, 0.2), 0 6px 18px rgba(131, 58, 224, 0.12);
+  /* Crisp workstation elevation */
+  --shadow: 0 8px 24px rgba(34, 24, 62, 0.08), 0 1px 3px rgba(34, 24, 62, 0.05);
+  --shadow-lg: 0 22px 60px rgba(26, 22, 43, 0.22), 0 4px 14px rgba(131, 58, 224, 0.12);
 
   font-family: var(--font-ui);
 }
@@ -60,16 +67,20 @@
 :root[data-theme='dark'] {
   color-scheme: dark;
 
-  /* Dark graphite-violet surfaces harmonizing with #833AE0 */
+  /* Dark graphite-violet workstation surfaces harmonizing with #833AE0 */
   --page-bg: #11101a;
-  --panel-bg: rgba(22, 21, 34, 0.92);
-  --panel-border: rgba(167, 139, 250, 0.18);
-  --surface-subtle: #1e1c2e;
+  --topbar-bg: rgba(20, 19, 30, 0.96);
+  --panel-bg: rgba(22, 21, 34, 0.95);
+  --panel-border: rgba(167, 139, 250, 0.16);
+  --surface-subtle: #1b1929;
   --btn-bg: #252339;
   --btn-hover: #322e4b;
-  --hint-bg: rgba(22, 21, 34, 0.88);
+  --dock-tile-bg: #1a1829;
+  --dock-tile-hover: #26233b;
+  --icon-well-bg: #141220;
+  --hint-bg: rgba(22, 21, 34, 0.9);
   --input-bg: #1e1c2e;
-  --divider-bg: rgba(167, 139, 250, 0.22);
+  --divider-bg: rgba(167, 139, 250, 0.2);
   --toggle-track: #3a3654;
   --modal-bg: #1e1c2e;
   --code-surface: #12111d;
@@ -80,6 +91,6 @@
   --text-muted: #a9a4c2;
 
   /* Shadows */
-  --shadow: 0 12px 32px rgba(6, 5, 14, 0.48), 0 2px 8px rgba(131, 58, 224, 0.1);
-  --shadow-lg: 0 26px 68px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(167, 139, 250, 0.18);
+  --shadow: 0 10px 28px rgba(6, 5, 14, 0.52), 0 1px 4px rgba(0, 0, 0, 0.35);
+  --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(167, 139, 250, 0.18);
 }

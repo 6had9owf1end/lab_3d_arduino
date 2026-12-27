@@ -26,8 +26,14 @@ import {
   RESISTOR_PRESETS,
   clampResistance,
   formatResistance,
+  getResistorBands,
 } from '../utils/resistorColorCode';
 import { SerialPlotBuffer } from '../utils/serialPlotter';
+import {
+  COMPONENT_ICONS,
+  TOOLBAR_ICONS,
+  type ComponentCategory,
+} from './componentIcons';
 
 export interface HudActions {
   onCameraPreset: (preset: CameraPresetId) => void;
@@ -98,7 +104,23 @@ export class HudController {
   private readonly btnMotor: HTMLButtonElement;
   private readonly btnNpn: HTMLButtonElement;
   private readonly btnNeoPixel: HTMLButtonElement;
+  private readonly btnLedMetaEl: HTMLElement;
+  private readonly btnResistorMetaEl: HTMLElement;
+  private readonly dockShellEl: HTMLElement;
+  private readonly dockCatTabsEl: HTMLElement;
+  private readonly dockTabEls: NodeListOf<HTMLButtonElement>;
+  private readonly dockBtnEls: NodeListOf<HTMLButtonElement>;
+  private readonly btnDockCollapse: HTMLButtonElement;
+  private readonly btnDockCollapseIconEl: HTMLElement;
+  private readonly btnDockCollapseLabelEl: HTMLElement;
   private readonly btnSoundToggle: HTMLButtonElement;
+  private readonly btnSoundIconEl: HTMLElement;
+  private readonly btnSimIconEl: HTMLElement;
+  private readonly btnSimLabelEl: HTMLElement;
+  private readonly btnD13LabelEl: HTMLElement;
+  private readonly btnThemeIconEl: HTMLElement;
+  private dockCollapsed = false;
+  private isMissionMode = true;
   private readonly btnMove: HTMLButtonElement;
   private readonly btnDelete: HTMLButtonElement;
   private readonly btnHoldButton: HTMLButtonElement;
@@ -249,7 +271,17 @@ export class HudController {
     this.btnMotor = document.getElementById('btn-motor') as HTMLButtonElement;
     this.btnNpn = document.getElementById('btn-npn') as HTMLButtonElement;
     this.btnNeoPixel = document.getElementById('btn-neopixel') as HTMLButtonElement;
+    this.btnLedMetaEl = document.getElementById('btn-led-meta')!;
+    this.btnResistorMetaEl = document.getElementById('btn-resistor-meta')!;
+    this.dockShellEl = document.getElementById('dock-shell')!;
+    this.dockCatTabsEl = document.getElementById('dock-cat-tabs')!;
+    this.dockTabEls = this.dockCatTabsEl.querySelectorAll<HTMLButtonElement>('[data-dock-cat]');
+    this.dockBtnEls = document.querySelectorAll<HTMLButtonElement>('.dock-btn[data-kind]');
+    this.btnDockCollapse = document.getElementById('btn-dock-collapse') as HTMLButtonElement;
+    this.btnDockCollapseIconEl = this.btnDockCollapse.querySelector<HTMLElement>('.btn-icon')!;
+    this.btnDockCollapseLabelEl = this.btnDockCollapse.querySelector<HTMLElement>('.btn-label')!;
     this.btnSoundToggle = document.getElementById('btn-sound-toggle') as HTMLButtonElement;
+    this.btnSoundIconEl = this.btnSoundToggle.querySelector<HTMLElement>('.btn-icon')!;
     this.btnMove = document.getElementById('btn-move') as HTMLButtonElement;
     this.btnDelete = document.getElementById('btn-delete') as HTMLButtonElement;
     this.btnHoldButton = document.getElementById('btn-hold-button') as HTMLButtonElement;
@@ -275,11 +307,15 @@ export class HudController {
     this.btnResistorUnit = document.getElementById('btn-resistor-unit') as HTMLButtonElement;
     const btnResistorApply = document.getElementById('btn-resistor-apply') as HTMLButtonElement;
     this.btnSimToggle = document.getElementById('btn-sim-toggle') as HTMLButtonElement;
+    this.btnSimIconEl = this.btnSimToggle.querySelector<HTMLElement>('.btn-icon')!;
+    this.btnSimLabelEl = this.btnSimToggle.querySelector<HTMLElement>('.btn-label')!;
     this.btnD13Toggle = document.getElementById('btn-d13-toggle') as HTMLButtonElement;
+    this.btnD13LabelEl = this.btnD13Toggle.querySelector<HTMLElement>('.btn-label')!;
     this.btnClearBoard = document.getElementById('btn-clear-board') as HTMLButtonElement;
     this.btnRepairTop = document.getElementById('btn-repair-top') as HTMLButtonElement;
     this.btnEcoToggle = document.getElementById('btn-eco-toggle') as HTMLButtonElement;
     this.btnThemeToggle = document.getElementById('btn-theme-toggle') as HTMLButtonElement;
+    this.btnThemeIconEl = this.btnThemeToggle.querySelector<HTMLElement>('.btn-icon')!;
     this.btnPresenterToggle = document.getElementById('btn-presenter-toggle') as HTMLButtonElement;
     this.btnProbeToggle = document.getElementById('btn-probe-toggle') as HTMLButtonElement;
     this.btnModeMission = document.getElementById('btn-mode-mission') as HTMLButtonElement;
@@ -649,6 +685,43 @@ export class HudController {
     this.btnSerialModePlot.addEventListener('click', () => this.setSerialViewMode('plot'));
     this.btnSerialClear.addEventListener('click', () => this.clearSerial());
 
+    // Hydrate CAD/EDA component SVG icons into the dock rail
+    this.dockBtnEls.forEach((btn) => {
+      const kind = btn.dataset.kind as ComponentKind | undefined;
+      const iconEl = btn.querySelector<HTMLElement>('.dock-icon');
+      if (kind && iconEl && COMPONENT_ICONS[kind]) {
+        iconEl.innerHTML = COMPONENT_ICONS[kind];
+      }
+    });
+
+    // Hydrate dynamic toolbar SVG icons
+    this.btnSimIconEl.innerHTML = TOOLBAR_ICONS.play;
+    this.btnSoundIconEl.innerHTML = TOOLBAR_ICONS.soundOn;
+    this.btnThemeIconEl.innerHTML = TOOLBAR_ICONS.moon;
+    this.btnDockCollapseIconEl.innerHTML = TOOLBAR_ICONS.chevronDown;
+
+    // Dock category tabs
+    this.dockTabEls.forEach((tab) => {
+      tab.addEventListener('click', () => {
+        const cat = (tab.dataset.dockCat as ComponentCategory) || 'all';
+        this.setDockCategory(cat);
+      });
+    });
+
+    // Dock collapse toggle
+    this.btnDockCollapse.addEventListener('click', () => {
+      this.dockCollapsed = !this.dockCollapsed;
+      this.dockShellEl.classList.toggle('is-collapsed', this.dockCollapsed);
+      this.btnDockCollapse.setAttribute('aria-expanded', String(!this.dockCollapsed));
+      this.btnDockCollapseLabelEl.textContent = this.dockCollapsed ? 'Детали' : 'Свернуть';
+      this.btnDockCollapseIconEl.innerHTML = this.dockCollapsed
+        ? TOOLBAR_ICONS.chevronUp
+        : TOOLBAR_ICONS.chevronDown;
+    });
+
+    this.syncResistorIconBands(this.activeResistorOhms);
+    this.syncLedIconColor(this.activeLedColor);
+
     this.updateHint();
   }
 
@@ -662,11 +735,14 @@ export class HudController {
 
   setMode(mode: AppMode): void {
     const isMission = mode === 'mission';
+    this.isMissionMode = isMission;
     this.btnModeMission.classList.toggle('is-active', isMission);
     this.btnModeFree.classList.toggle('is-active', !isMission);
     this.missionCardEl.classList.toggle('is-hidden', !isMission);
     this.btnClearBoard.classList.toggle('is-hidden', isMission);
-    if (!isMission) {
+    if (isMission) {
+      this.setDockCategory('all');
+    } else {
       this.setAllowedComponents([
         'led',
         'resistor',
@@ -690,6 +766,25 @@ export class HudController {
     }
   }
 
+  private setDockCategory(category: ComponentCategory): void {
+    this.dockTabEls.forEach((tab) => {
+      const active = tab.dataset.dockCat === category;
+      tab.classList.toggle('is-active', active);
+      tab.setAttribute('aria-selected', String(active));
+    });
+    this.dockBtnEls.forEach((btn) => {
+      const match = category === 'all' || btn.dataset.cat === category;
+      btn.classList.toggle('is-cat-hidden', !match);
+    });
+    if (this.dockCollapsed) {
+      this.dockCollapsed = false;
+      this.dockShellEl.classList.remove('is-collapsed');
+      this.btnDockCollapse.setAttribute('aria-expanded', 'true');
+      this.btnDockCollapseLabelEl.textContent = 'Свернуть';
+      this.btnDockCollapseIconEl.innerHTML = TOOLBAR_ICONS.chevronDown;
+    }
+  }
+
   setAllowedComponents(allowed: readonly ComponentKind[]): void {
     const map: Array<[HTMLButtonElement, ComponentKind]> = [
       [this.btnLed, 'led'],
@@ -710,16 +805,22 @@ export class HudController {
       [this.btnNpn, 'transistor_npn'],
       [this.btnNeoPixel, 'neopixel_8'],
     ];
+    if (this.isMissionMode) {
+      this.setDockCategory('all');
+    }
+    this.dockCatTabsEl.classList.toggle('is-hidden', this.isMissionMode && allowed.length <= 6);
     for (const [btn, kind] of map) {
       const ok = allowed.includes(kind);
       btn.disabled = !ok;
+      btn.classList.toggle('is-mission-hidden', this.isMissionMode && !ok);
       btn.title = ok ? '' : 'В этой миссии компонент не требуется';
     }
   }
 
   setSoundMuted(muted: boolean): void {
-    this.btnSoundToggle.textContent = muted ? '🔇 Без звука' : '🔊 Звук';
+    this.btnSoundIconEl.innerHTML = muted ? TOOLBAR_ICONS.soundOff : TOOLBAR_ICONS.soundOn;
     this.btnSoundToggle.classList.toggle('is-muted', muted);
+    this.btnSoundToggle.title = muted ? 'Включить звук пищалки' : 'Выключить звук пищалки';
   }
 
   renderMission(
@@ -808,9 +909,22 @@ export class HudController {
     this.renderResistorPresets();
   }
 
+  private syncResistorIconBands(ohms: number): void {
+    const [b1, b2, b3, b4] = getResistorBands(ohms);
+    this.btnResistor.style.setProperty('--r-b1', b1);
+    this.btnResistor.style.setProperty('--r-b2', b2);
+    this.btnResistor.style.setProperty('--r-b3', b3);
+    this.btnResistor.style.setProperty('--r-b4', b4);
+  }
+
+  private syncLedIconColor(color: LedColorId): void {
+    this.btnLed.style.setProperty('--led-icon-color', LED_COLOR_SPECS[color].baseHex);
+  }
+
   setActiveResistorOhms(ohms: number): void {
     this.activeResistorOhms = clampResistance(ohms);
-    this.btnResistor.textContent = `Резистор (${formatResistance(this.activeResistorOhms)})`;
+    this.btnResistorMetaEl.textContent = formatResistance(this.activeResistorOhms);
+    this.syncResistorIconBands(this.activeResistorOhms);
     for (const [val, btn] of this.resistorPresetButtons.entries()) {
       btn.classList.toggle('is-active', Math.abs(val - this.activeResistorOhms) < 0.5);
     }
@@ -849,7 +963,8 @@ export class HudController {
 
   setActiveLedColor(color: LedColorId): void {
     this.activeLedColor = color;
-    this.btnLed.textContent = `LED (${LED_COLOR_SPECS[color].label})`;
+    this.btnLedMetaEl.textContent = LED_COLOR_SPECS[color].label;
+    this.syncLedIconColor(color);
     for (const [id, btn] of this.ledColorButtons.entries()) {
       btn.classList.toggle('is-active', id === color);
     }
@@ -1040,12 +1155,12 @@ export class HudController {
   }
 
   setSimulationState(state: SimulationState): void {
-    this.btnSimToggle.textContent = state.running
-      ? '⏹ Остановить симуляцию'
-      : '⚡ Запустить симуляцию';
+    this.btnSimIconEl.innerHTML = state.running ? TOOLBAR_ICONS.stop : TOOLBAR_ICONS.play;
+    this.btnSimLabelEl.textContent = state.running ? 'Стоп' : 'Старт';
+    this.btnSimToggle.title = state.running ? 'Остановить симуляцию' : 'Запустить симуляцию';
     this.btnSimToggle.classList.toggle('is-running', state.running);
 
-    this.btnD13Toggle.textContent = state.d13High ? 'D13: HIGH (5V)' : 'D13: LOW';
+    this.btnD13LabelEl.textContent = state.d13High ? 'D13: HIGH' : 'D13: LOW';
     this.btnD13Toggle.classList.toggle('is-high', state.d13High);
 
     this.btnRepairTop.classList.toggle('is-hidden', !state.hasBurnedComponents);
@@ -1107,7 +1222,7 @@ export class HudController {
   setDarkTheme(enabled: boolean): void {
     this.darkTheme = enabled;
     document.documentElement.dataset.theme = enabled ? 'dark' : 'light';
-    this.btnThemeToggle.textContent = enabled ? '☀️' : '🌙';
+    this.btnThemeIconEl.innerHTML = enabled ? TOOLBAR_ICONS.sun : TOOLBAR_ICONS.moon;
     this.btnThemeToggle.classList.toggle('is-active', enabled);
     this.btnThemeToggle.setAttribute('aria-pressed', String(enabled));
     this.btnThemeToggle.title = enabled

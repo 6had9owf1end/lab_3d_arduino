@@ -14,91 +14,148 @@
   <body>
     <div id="viewport"></div>
 
-    <div class="hud-panel hud-top-left">
-      <div class="brand" id="brand-slot">
-        <span class="brand-logo-wrap" id="brand-logo-wrap" aria-hidden="true">
-          <img id="brand-logo-img" class="brand-logo-img is-hidden" alt="Логотип школы" />
-          <svg
-            id="brand-logo-fallback"
-            class="brand-logo-fallback"
-            width="24"
-            height="24"
-            viewBox="0 0 24 24"
-            fill="none"
-            xmlns="http://www.w3.org/2000/svg"
-          >
-            <rect width="24" height="24" rx="7" fill="var(--brand-primary)" />
-            <rect x="6.5" y="6.5" width="11" height="11" rx="3" stroke="#FFFFFF" stroke-width="1.8" />
-            <circle cx="12" cy="12" r="2.6" fill="var(--brand-accent)" />
-            <path d="M9.5 4V6.5M14.5 4V6.5M9.5 17.5V20M14.5 17.5V20M4 9.5H6.5M4 14.5H6.5M17.5 9.5H20M17.5 14.5H20" stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round" />
-          </svg>
-        </span>
-        <span class="brand-name" id="brand-name">ArduinoLab</span>
-      </div>
-      <div class="divider"></div>
-      <label class="toggle" title="Сделать корпус макетки полупрозрачным, чтобы видеть внутренние шины">
-        <input type="checkbox" id="xray-toggle" />
-        <span>Рентген</span>
-      </label>
-      <div class="divider"></div>
-      <button type="button" class="hud-btn hud-btn-eco" id="btn-eco-toggle" title="Отключает тени, ставит pixelRatio = 1 и ограничивает частоту до 30 FPS">
-        🍃 Эко-режим
-      </button>
-      <button type="button" class="hud-btn hud-btn-theme" id="btn-theme-toggle" title="Переключить светлую / тёмную тему" aria-pressed="false">
-        🌙
-      </button>
-      <button type="button" class="hud-btn hud-btn-presenter" id="btn-presenter-toggle" title="Режим преподавателя: крупный шрифт для Zoom/Meet и больше места для платы" aria-pressed="false">
-        🎓 Урок
-      </button>
-    </div>
+    <header class="editor-topbar" id="editor-topbar" role="toolbar" aria-label="Панель инструментов редактора">
+      <div class="topbar-zone topbar-left">
+        <div class="editor-brand-group">
+          <div class="brand" id="brand-slot">
+            <span class="brand-logo-wrap" id="brand-logo-wrap" aria-hidden="true">
+              <img id="brand-logo-img" class="brand-logo-img is-hidden" alt="Логотип школы" />
+              <svg
+                id="brand-logo-fallback"
+                class="brand-logo-fallback"
+                width="22"
+                height="22"
+                viewBox="0 0 24 24"
+                fill="none"
+                xmlns="http://www.w3.org/2000/svg"
+              >
+                <rect width="24" height="24" rx="6" fill="var(--brand-primary)" />
+                <rect x="6.5" y="6.5" width="11" height="11" rx="3" stroke="#FFFFFF" stroke-width="1.8" />
+                <circle cx="12" cy="12" r="2.6" fill="var(--brand-accent)" />
+                <path d="M9.5 4V6.5M14.5 4V6.5M9.5 17.5V20M14.5 17.5V20M4 9.5H6.5M4 14.5H6.5M17.5 9.5H20M17.5 14.5H20" stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round" />
+              </svg>
+            </span>
+            <span class="brand-name" id="brand-name">ArduinoLab</span>
+          </div>
+          <div class="topbar-sep"></div>
+        </div>
 
-    <div class="hud-top-center">
-      <div class="hud-panel hud-mode-bar">
-        <button type="button" class="hud-btn mode-btn is-active" id="btn-mode-mission">
-          🎯 Учебные миссии
-        </button>
-        <button type="button" class="hud-btn mode-btn" id="btn-mode-free">
-          🧪 Свободная лаборатория
-        </button>
-      </div>
+        <div class="topbar-segmented hud-mode-bar" role="group" aria-label="Режим работы">
+          <button type="button" class="hud-btn mode-btn is-active" id="btn-mode-mission">
+            Миссии
+          </button>
+          <button type="button" class="hud-btn mode-btn" id="btn-mode-free">
+            Лаборатория
+          </button>
+        </div>
 
-      <div class="hud-panel hud-sim-bar">
-        <button type="button" class="hud-btn hud-btn-sim" id="btn-sim-toggle">
-          ⚡ Запустить симуляцию
-        </button>
-        <div class="divider"></div>
-        <button type="button" class="hud-btn hud-btn-pin" id="btn-d13-toggle" title="Переключить цифровой выход D13 (5V / 0V)">
-          D13: LOW
-        </button>
-        <button type="button" class="hud-btn hud-btn-sound" id="btn-sound-toggle" title="Включить или выключить звук пищалки">
-          🔊 Звук
-        </button>
-        <button type="button" class="hud-btn hud-btn-probe" id="btn-probe-toggle" title="Виртуальный мультиметр / щуп (V)" aria-pressed="false">
-          ⚡ Щуп
-        </button>
-        <div class="divider"></div>
-        <button type="button" class="hud-btn hud-btn-icon" id="btn-undo" title="Отменить (Ctrl+Z)" disabled>
-          ↩
-        </button>
-        <button type="button" class="hud-btn hud-btn-icon" id="btn-redo" title="Повторить (Ctrl+Y)" disabled>
-          ↪
-        </button>
-        <div class="divider"></div>
-        <button type="button" class="hud-btn hud-btn-project" id="btn-project-save" title="Сохранить проект в JSON">
-          💾 Сохранить
-        </button>
-        <button type="button" class="hud-btn hud-btn-project" id="btn-project-load" title="Открыть сохранённый проект JSON">
-          📂 Открыть
-        </button>
-        <input type="file" id="project-file-input" accept=".json,application/json" class="is-hidden" />
-        <button type="button" class="hud-btn hud-btn-clear is-hidden" id="btn-clear-board" title="Убрать все детали и провода со стола">
-          🧹 Очистить стол
-        </button>
-        <button type="button" class="hud-btn hud-btn-repair is-hidden" id="btn-repair-top">
-          🔧 Восстановить
-        </button>
+        <div class="topbar-sep mode-sep"></div>
+
+        <div class="topbar-group" role="group" aria-label="История и файл">
+          <button type="button" class="hud-btn topbar-icon-btn" id="btn-undo" title="Отменить (Ctrl+Z)" aria-label="Отменить" disabled>
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.2 4 3 7.2l3.2 3.2"/><path d="M3 7.2h6.8a3.2 3.2 0 1 1 0 6.4H8"/></svg>
+          </button>
+          <button type="button" class="hud-btn topbar-icon-btn" id="btn-redo" title="Повторить (Ctrl+Y)" aria-label="Повторить" disabled>
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.8 4 13 7.2 9.8 10.4"/><path d="M13 7.2H6.2a3.2 3.2 0 1 0 0 6.4H8"/></svg>
+          </button>
+          <button type="button" class="hud-btn topbar-icon-btn hud-btn-project" id="btn-project-save" title="Сохранить проект JSON" aria-label="Сохранить проект">
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2.5h8l2.5 2.5v8.5H3V2.5Z"/><path d="M5.5 2.5v4h4.5v-4"/><path d="M5.5 13.5V9.5h5v4"/></svg>
+          </button>
+          <button type="button" class="hud-btn topbar-icon-btn hud-btn-project" id="btn-project-load" title="Открыть проект JSON" aria-label="Открыть проект">
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.5a1.5 1.5 0 0 1 1.5-1.5h3l1.5 1.6h4.5A1.5 1.5 0 0 1 14 6.1v5.4a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7Z"/></svg>
+          </button>
+          <input type="file" id="project-file-input" accept=".json,application/json" class="is-hidden" />
+          <button type="button" class="hud-btn topbar-icon-btn hud-btn-clear is-hidden" id="btn-clear-board" title="Очистить стол (убрать все детали и провода)" aria-label="Очистить стол">
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5l.7 8.5h5.6l.7-8.5"/></svg>
+          </button>
+        </div>
       </div>
 
+      <div class="topbar-zone topbar-center" role="group" aria-label="Симуляция и измерения">
+        <button type="button" class="hud-btn topbar-btn hud-btn-sim" id="btn-sim-toggle" title="Запустить или остановить симуляцию">
+          <span class="btn-icon" aria-hidden="true"></span>
+          <span class="btn-label">Старт</span>
+        </button>
+
+        <button type="button" class="hud-btn topbar-btn hud-btn-pin" id="btn-d13-toggle" title="Переключить цифровой выход D13 (5V / 0V)">
+          <span class="pin-led-dot" aria-hidden="true"></span>
+          <span class="btn-label">D13: LOW</span>
+        </button>
+
+        <button type="button" class="hud-btn topbar-btn hud-btn-probe" id="btn-probe-toggle" title="Виртуальный мультиметр / щуп (V)" aria-pressed="false">
+          <span class="btn-icon" aria-hidden="true">
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m2.5 13.5 2.4-5 6.8-6.8 2.6 2.6-6.8 6.8-5 2.4Z"/><path d="m10.2 3.2 2.6 2.6"/></svg>
+          </span>
+          <span class="btn-label">Щуп</span>
+          <kbd class="kbd-hint">V</kbd>
+        </button>
+
+        <button type="button" class="hud-btn topbar-icon-btn hud-btn-sound" id="btn-sound-toggle" title="Включить или выключить звук пищалки" aria-label="Звук">
+          <span class="btn-icon" aria-hidden="true"></span>
+        </button>
+
+        <button type="button" class="hud-btn topbar-btn hud-btn-repair is-hidden" id="btn-repair-top" title="Восстановить сгоревшие детали">
+          <span class="btn-icon" aria-hidden="true">
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10.4 2.7a3.4 3.4 0 0 0-3.3 4.3L2.8 11.3a1.4 1.4 0 0 0 2 2l4.3-4.3a3.4 3.4 0 0 0 4.2-3.4l-2 2-1.8-.5-.5-1.8 1.4-2.6Z"/></svg>
+          </span>
+          <span class="btn-label">Починить</span>
+        </button>
+      </div>
+
+      <div class="topbar-zone topbar-right">
+        <button type="button" class="hud-btn topbar-btn hud-btn-code" id="btn-code-toggle" title="Открыть редактор кода Arduino">
+          <span class="btn-icon" aria-hidden="true">
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 4.5 2 8l3.5 3.5"/><path d="M10.5 4.5 14 8l-3.5 3.5"/><path d="m9 3-2 10"/></svg>
+          </span>
+          <span class="btn-label">Код</span>
+        </button>
+
+        <div class="topbar-sep"></div>
+
+        <div class="topbar-segmented" role="group" aria-label="Пресеты камеры">
+          <button type="button" class="hud-btn topbar-seg-btn" data-preset="assembly" title="Вид сверху (Сборка)">
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5"/><circle cx="8" cy="8" r="2"/></svg>
+            <span class="btn-label">Сборка</span>
+          </button>
+          <button type="button" class="hud-btn topbar-seg-btn" data-preset="isometric" title="Изометрический вид">
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2 13.5 5v6L8 14 2.5 11V5L8 2Z"/><path d="M2.5 5 8 8l5.5-3M8 8v6"/></svg>
+            <span class="btn-label">Изометрия</span>
+          </button>
+          <button type="button" class="hud-btn topbar-seg-btn" data-preset="reset" title="Сбросить камеру">
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8a5 5 0 1 0 1.4-3.5L3 6"/><path d="M3 2.8V6h3.2"/></svg>
+            <span class="btn-label">Сброс</span>
+          </button>
+        </div>
+
+        <div class="topbar-sep"></div>
+
+        <label class="topbar-toggle" title="Сделать корпус макетки полупрозрачным, чтобы видеть внутренние шины">
+          <input type="checkbox" id="xray-toggle" />
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.6"/><path d="M5.5 6.5h5M5.5 9.5h5" stroke-dasharray="1.5 1.5"/></svg>
+          <span class="btn-label">Рентген</span>
+        </label>
+
+        <button type="button" class="hud-btn topbar-btn hud-btn-eco" id="btn-eco-toggle" title="Эко-режим: отключает тени, ставит pixelRatio = 1 и ограничивает частоту до 30 FPS" aria-pressed="false">
+          <span class="btn-icon" aria-hidden="true">
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3C7 3 3 6.2 3 12c5.8 0 10-3.2 10-9Z"/><path d="M3 13c2-2.2 4.5-4 7.5-5.5"/></svg>
+          </span>
+          <span class="btn-label">Эко</span>
+        </button>
+
+        <button type="button" class="hud-btn topbar-btn hud-btn-presenter" id="btn-presenter-toggle" title="Режим преподавателя: крупный шрифт для Zoom/Meet и больше места для платы" aria-pressed="false">
+          <span class="btn-icon" aria-hidden="true">
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="8" rx="1.2"/><path d="M8 10.5V13.5M5.5 13.5h5"/></svg>
+          </span>
+          <span class="btn-label">Урок</span>
+        </button>
+
+        <button type="button" class="hud-btn topbar-icon-btn hud-btn-theme" id="btn-theme-toggle" title="Переключить светлую / тёмную тему" aria-label="Переключить тему" aria-pressed="false">
+          <span class="btn-icon" aria-hidden="true"></span>
+        </button>
+      </div>
+    </header>
+
+    <div class="sim-alerts-host">
       <div class="sim-alerts">
         <div class="sim-alert sim-alert-short is-hidden" id="alert-short">
           <span class="sim-alert-title" id="alert-short-title">⚡ БАХ! Короткое замыкание (5V → GND)</span>
@@ -140,19 +197,9 @@
       </div>
     </div>
 
-    <div class="hud-panel hud-top-right">
-      <button type="button" class="hud-btn hud-btn-code" id="btn-code-toggle" title="Открыть редактор кода Arduino">
-        💻 Код
-      </button>
-      <div class="divider"></div>
-      <button type="button" class="hud-btn" data-preset="assembly">Сборка</button>
-      <button type="button" class="hud-btn" data-preset="isometric">Изометрия</button>
-      <button type="button" class="hud-btn" data-preset="reset">Сброс</button>
-    </div>
-
     <aside class="hud-panel code-drawer is-hidden" id="code-drawer" aria-label="Редактор кода Arduino">
       <div class="code-header">
-        <span class="code-title">💻 Код Arduino</span>
+        <span class="code-title">Код Arduino</span>
         <span class="code-status" id="code-status">Остановлен</span>
         <button type="button" class="code-close" id="btn-code-close" aria-label="Закрыть">×</button>
       </div>
@@ -293,68 +340,111 @@
           🔀 Положение: 1
         </button>
         <button type="button" class="hud-btn hud-btn-move is-hidden" id="btn-move" title="Переместить компонент (M)">
-          ↔ Переместить
+          <span class="btn-icon" aria-hidden="true">
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v12M2 8h12M6 4l2-2 2 2M6 12l2 2 2-2M4 6 2 8l2 2M12 6l2 2-2 2"/></svg>
+          </span>
+          <span class="btn-label">Переместить</span>
+          <kbd class="kbd-hint">M</kbd>
         </button>
         <button type="button" class="hud-btn hud-btn-danger" id="btn-delete" title="Удалить (Delete)">
-          Удалить
+          <span class="btn-icon" aria-hidden="true">
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5l.7 8.5h5.6l.7-8.5"/></svg>
+          </span>
+          <span class="btn-label">Удалить</span>
+          <kbd class="kbd-hint">Del</kbd>
         </button>
       </div>
 
       <div class="hud-hint" id="hud-hint"></div>
 
-      <div class="hud-panel hud-dock">
-        <button type="button" class="hud-btn dock-btn" id="btn-led">
-          <span>LED</span>
-        </button>
-        <button type="button" class="hud-btn dock-btn" id="btn-resistor">
-          <span>Резистор (220 Ω)</span>
-        </button>
-        <button type="button" class="hud-btn dock-btn" id="btn-button">
-          <span>Кнопка</span>
-        </button>
-        <button type="button" class="hud-btn dock-btn" id="btn-buzzer">
-          <span>Пищалка</span>
-        </button>
-        <button type="button" class="hud-btn dock-btn" id="btn-pot">
-          <span>Потенциометр</span>
-        </button>
-        <button type="button" class="hud-btn dock-btn" id="btn-ldr">
-          <span>LDR</span>
-        </button>
-        <button type="button" class="hud-btn dock-btn" id="btn-rgb">
-          <span>RGB LED</span>
-        </button>
-        <button type="button" class="hud-btn dock-btn" id="btn-servo">
-          <span>Серво SG90</span>
-        </button>
-        <button type="button" class="hud-btn dock-btn" id="btn-hcsr04">
-          <span>HC-SR04</span>
-        </button>
-        <button type="button" class="hud-btn dock-btn" id="btn-ir-rx">
-          <span>ИК-приёмник</span>
-        </button>
-        <button type="button" class="hud-btn dock-btn" id="btn-ir-obs">
-          <span>ИК-датчик</span>
-        </button>
-        <button type="button" class="hud-btn dock-btn" id="btn-lcd">
-          <span>LCD 1602</span>
-        </button>
-        <button type="button" class="hud-btn dock-btn" id="btn-bat9v">
-          <span>Батарейка 9V</span>
-        </button>
-        <button type="button" class="hud-btn dock-btn" id="btn-switch">
-          <span>Переключатель</span>
-        </button>
-        <button type="button" class="hud-btn dock-btn" id="btn-motor">
-          <span>DC-мотор</span>
-        </button>
-        <button type="button" class="hud-btn dock-btn" id="btn-npn">
-          <span>NPN</span>
-        </button>
-        <button type="button" class="hud-btn dock-btn" id="btn-neopixel">
-          <span>NeoPixel 8</span>
-        </button>
-      </div>
+      <section class="hud-panel hud-dock-shell" id="dock-shell" aria-label="Библиотека компонентов">
+        <div class="dock-toolbar">
+          <div class="dock-tabs" id="dock-cat-tabs" role="tablist" aria-label="Категории компонентов">
+            <button type="button" class="dock-tab is-active" data-dock-cat="all" role="tab" aria-selected="true">Все</button>
+            <button type="button" class="dock-tab" data-dock-cat="basic" role="tab" aria-selected="false">Базовые</button>
+            <button type="button" class="dock-tab" data-dock-cat="io" role="tab" aria-selected="false">Свет и звук</button>
+            <button type="button" class="dock-tab" data-dock-cat="sensors" role="tab" aria-selected="false">Датчики</button>
+            <button type="button" class="dock-tab" data-dock-cat="actuators" role="tab" aria-selected="false">Моторы</button>
+          </div>
+          <button type="button" class="dock-collapse-btn" id="btn-dock-collapse" aria-expanded="true" title="Свернуть или развернуть панель деталей">
+            <span class="btn-label">Свернуть</span>
+            <span class="btn-icon" aria-hidden="true"></span>
+          </button>
+        </div>
+
+        <div class="hud-dock" id="dock-rail">
+          <button type="button" class="hud-btn dock-btn" id="btn-led" data-kind="led" data-cat="basic">
+            <span class="dock-icon" aria-hidden="true"></span>
+            <span class="dock-label">LED</span>
+            <span class="dock-meta" id="btn-led-meta">Красный</span>
+          </button>
+          <button type="button" class="hud-btn dock-btn" id="btn-resistor" data-kind="resistor" data-cat="basic">
+            <span class="dock-icon" aria-hidden="true"></span>
+            <span class="dock-label">Резистор</span>
+            <span class="dock-meta" id="btn-resistor-meta">220 Ω</span>
+          </button>
+          <button type="button" class="hud-btn dock-btn" id="btn-button" data-kind="button" data-cat="basic">
+            <span class="dock-icon" aria-hidden="true"></span>
+            <span class="dock-label">Кнопка</span>
+          </button>
+          <button type="button" class="hud-btn dock-btn" id="btn-switch" data-kind="slide_switch" data-cat="basic">
+            <span class="dock-icon" aria-hidden="true"></span>
+            <span class="dock-label">Перекл.</span>
+          </button>
+          <button type="button" class="hud-btn dock-btn" id="btn-bat9v" data-kind="battery_9v" data-cat="basic">
+            <span class="dock-icon" aria-hidden="true"></span>
+            <span class="dock-label">9V Крона</span>
+          </button>
+          <button type="button" class="hud-btn dock-btn" id="btn-npn" data-kind="transistor_npn" data-cat="basic">
+            <span class="dock-icon" aria-hidden="true"></span>
+            <span class="dock-label">NPN</span>
+          </button>
+          <button type="button" class="hud-btn dock-btn" id="btn-rgb" data-kind="rgb_led" data-cat="io">
+            <span class="dock-icon" aria-hidden="true"></span>
+            <span class="dock-label">RGB LED</span>
+          </button>
+          <button type="button" class="hud-btn dock-btn" id="btn-neopixel" data-kind="neopixel_8" data-cat="io">
+            <span class="dock-icon" aria-hidden="true"></span>
+            <span class="dock-label">NeoPixel 8</span>
+          </button>
+          <button type="button" class="hud-btn dock-btn" id="btn-buzzer" data-kind="buzzer" data-cat="io">
+            <span class="dock-icon" aria-hidden="true"></span>
+            <span class="dock-label">Пищалка</span>
+          </button>
+          <button type="button" class="hud-btn dock-btn" id="btn-lcd" data-kind="lcd1602" data-cat="io">
+            <span class="dock-icon" aria-hidden="true"></span>
+            <span class="dock-label">LCD 1602</span>
+          </button>
+          <button type="button" class="hud-btn dock-btn" id="btn-pot" data-kind="potentiometer" data-cat="sensors">
+            <span class="dock-icon" aria-hidden="true"></span>
+            <span class="dock-label">Потенц.</span>
+          </button>
+          <button type="button" class="hud-btn dock-btn" id="btn-ldr" data-kind="ldr" data-cat="sensors">
+            <span class="dock-icon" aria-hidden="true"></span>
+            <span class="dock-label">LDR</span>
+          </button>
+          <button type="button" class="hud-btn dock-btn" id="btn-hcsr04" data-kind="hcsr04" data-cat="sensors">
+            <span class="dock-icon" aria-hidden="true"></span>
+            <span class="dock-label">HC-SR04</span>
+          </button>
+          <button type="button" class="hud-btn dock-btn" id="btn-ir-rx" data-kind="ir_receiver" data-cat="sensors">
+            <span class="dock-icon" aria-hidden="true"></span>
+            <span class="dock-label">ИК-приёмн.</span>
+          </button>
+          <button type="button" class="hud-btn dock-btn" id="btn-ir-obs" data-kind="ir_obstacle" data-cat="sensors">
+            <span class="dock-icon" aria-hidden="true"></span>
+            <span class="dock-label">ИК-датчик</span>
+          </button>
+          <button type="button" class="hud-btn dock-btn" id="btn-servo" data-kind="servo" data-cat="actuators">
+            <span class="dock-icon" aria-hidden="true"></span>
+            <span class="dock-label">Серво SG90</span>
+          </button>
+          <button type="button" class="hud-btn dock-btn" id="btn-motor" data-kind="dc_motor" data-cat="actuators">
+            <span class="dock-icon" aria-hidden="true"></span>
+            <span class="dock-label">DC-мотор</span>
+          </button>
+        </div>
+      </section>
     </div>
 
     <div class="hud-panel ir-remote-panel is-hidden" id="ir-remote-panel" aria-label="Виртуальный ИК-пульт">
